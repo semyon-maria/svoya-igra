@@ -354,7 +354,7 @@ em { font-style: normal; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 
 /* Live game */
-.game-shell { width: min(1440px, calc(100% - 48px)); min-height: 100vh; margin: 0 auto; padding-bottom: 32px; color: var(--paper); }
+.game-shell { display: flow-root; width: min(1440px, calc(100% - 48px)); min-height: 100vh; margin: 0 auto; padding-bottom: 32px; color: var(--paper); }
 .game-topbar { min-height: 64px; }
 .game-round-label { margin-right: auto; margin-left: 24px; }
 .game-round-label span { display: block; color: #c7c7c7; font-size: 12px; line-height: 16px; }
@@ -624,9 +624,10 @@ body:has(.editor-shell) .interface-theme-toggle { bottom: 64px; }
 [data-theme='winter'] .game-shell > .topbar,
 [data-theme='winter'] .results-shell > .topbar,
 [data-theme='winter'] .editor-topbar { margin-top: 80px; }
+[data-theme='winter'] .game-shell > .game-topbar { margin-top: max(180px, 15vw); background: var(--ink-soft); backdrop-filter: none; }
 .winter-decorations { position: fixed; z-index: 10; inset: 0; overflow: hidden; pointer-events: none; }
 .home-shell > main, .editor-intro, .editor-workspace, .lobby-layout, .game-main, .room-join-card, .results-main { position: relative; z-index: 20; }
-.winter-garland { position: absolute; top: 0; left: 50%; width: max(1200px, 100%); height: auto; opacity: .88; -webkit-mask-image: linear-gradient(to bottom, #000 52%, transparent 100%); mask-image: linear-gradient(to bottom, #000 52%, transparent 100%); transform: translateX(-50%); }
+.winter-garland { position: absolute; top: 0; left: 50%; width: max(1200px, 100%); max-width: none; height: auto; opacity: .88; -webkit-mask-image: linear-gradient(to bottom, #000 52%, transparent 100%); mask-image: linear-gradient(to bottom, #000 52%, transparent 100%); transform: translateX(-50%); }
 .winter-footer { position: absolute; bottom: 0; left: 50%; width: max(1200px, 100%); height: auto; opacity: .24; -webkit-mask-image: linear-gradient(to top, #000 40%, transparent 100%); mask-image: linear-gradient(to top, #000 40%, transparent 100%); transform: translateX(-50%); }
 body:has(.lobby-shell) .winter-footer, body:has(.game-shell) .winter-footer, body:has(.room-join-shell) .winter-footer { opacity: .38; }
 .winter-snowflake { position: absolute; top: 0; opacity: 0; pointer-events: none; will-change: transform, opacity; animation: winterSnowfall 24s infinite cubic-bezier(.35, .05, .65, .95); }
@@ -788,6 +789,7 @@ body:has(.lobby-shell) .winter-snowflake > img, body:has(.game-shell) .winter-sn
   [data-theme='winter'] .game-shell > .topbar,
   [data-theme='winter'] .results-shell > .topbar,
   [data-theme='winter'] .editor-topbar { margin-top: 64px; }
+  [data-theme='winter'] .game-shell > .game-topbar { margin-top: 144px; }
   .winter-garland { width: 960px; opacity: .86; }
   .winter-footer { width: 960px; opacity: .16; }
   body:has(.lobby-shell) .winter-footer, body:has(.game-shell) .winter-footer, body:has(.room-join-shell) .winter-footer { opacity: .24; }
