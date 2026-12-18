@@ -1,0 +1,406 @@
+import { describe, expect, it } from 'vitest';
+import { exports as workerExports } from 'cloudflare:workers';
+import { demoPack } from '../shared/demoPack';
+import { defaultFeatures, defaultRoomSettings } from '../shared/types';
+import { trialPack } from '../shared/trialPack';
+
+interface RoomResponse {
+  code: string;
+  roomId: string;
+  token: string;
+  playerId: string;
+  state: { pack: unknown; players: Array<{ name: string }> };
+}
+
+async function request(path: string, body?: unknown): Promise<Response> {
+  return workerExports.default.fetch(`https://local${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+describe('комната', () => {
+  it('создаёт игру, подключает друга и восстанавливает сессию без раскрытия ответов', async () => {
+    const createdResponse = await request('/api/rooms', { name: 'Ведущий', pack: demoPack, features: defaultFeatures });
+    expect(createdResponse.status).toBe(200);
+    const created = await createdResponse.json() as RoomResponse;
+    expect(created.code).toMatch(/^[A-Z2-9]{6}$/);
+    expect(created.state.players).toEqual([]);
+    expect(JSON.stringify(created.state)).not.toContain('Байкал');
+
+    const joinedResponse = await request(`/api/rooms/${created.code}/join`, { name: 'Игрок' });
+    expect(joinedResponse.status).toBe(200);
+    const joined = await joinedResponse.json() as RoomResponse;
+    expect(joined.state.players.map((player) => player.name)).toEqual(['Игрок']);
+
+    const restoredResponse = await request(`/api/rooms/${created.code}/join`, { token: joined.token });
+    expect(restoredResponse.status).toBe(200);
+    const restored = await restoredResponse.json() as RoomResponse;
+    expect(restored.playerId).toBe(joined.playerId);
+    expect(restored.state.players.map((player) => player.name)).toContain('Игрок');
+  });
+
+  it('по WebSocket фиксирует ровно одного победителя гонки ответов', async () => {
+    const created = await (await request('/api/rooms', { name: 'Ведущий', pack: demoPack, features: defaultFeatures, settings: { ...defaultRoomSettings, falseStarts: false } })).json() as RoomResponse;
+    const second = await (await request(`/api/rooms/${created.code}/join`, { name: 'Алиса' })).json() as RoomResponse;
+    const third = await (await request(`/api/rooms/${created.code}/join`, { name: 'Борис' })).json() as RoomResponse;
+    const sockets: WebSocket[] = [];
+    const events: Array<{ name?: string; type: string }> = [];
+
+    async function connect(token: string): Promise<WebSocket> {
+      const response = await workerExports.default.fetch(`https://local/api/rooms/${created.code}/ws?token=${token}`, {
+        headers: { Upgrade: 'websocket' },
+      });
+      expect(response.status).toBe(101);
+      const socket = response.webSocket!;
+      socket.addEventListener('message', (event) => {
+        const data = JSON.parse(String(event.data));
+        if (data.type === 'event') events.push(data);
+      });
+      socket.accept();
+      sockets.push(socket);
+      return socket;
+    }
+
+    const host = await connect(created.token);
+    const secondSocket = await connect(second.token);
+    const thirdSocket = await connect(third.token);
+    const send = (socket: WebSocket, token: string, revision: number, type: string, actionId: string, payload?: Record<string, unknown>) => {
+      socket.send(JSON.stringify({ roomId: created.roomId, sessionToken: token, actionId, expectedRevision: revision, type, payload }));
+    };
+    send(host, created.token, 2, 'start', 'start-1');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    send(host, created.token, 3, 'select', 'select-1', { questionId: 'n-1-1-1' });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    send(host, created.token, 4, 'openBuzz', 'open-1');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    send(host, created.token, 5, 'buzz', 'buzz-host');
+    send(secondSocket, second.token, 5, 'buzz', 'buzz-second');
+    send(thirdSocket, third.token, 5, 'buzz', 'buzz-third');
+    send(secondSocket, second.token, 5, 'buzz', 'buzz-second-duplicate');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(events.filter((event) => event.name === 'buzzLocked')).toHaveLength(3);
+    for (const socket of sockets) socket.close();
+  });
+
+  it('принимает одновременные независимые ставки без ложной гонки ревизий', async () => {
+    const auctionPack = structuredClone(demoPack);
+    auctionPack.rounds[0]!.themes[0]!.questions[0]!.kind = 'auction';
+    const created = await (await request('/api/rooms', { name: 'Ведущий', pack: auctionPack, features: defaultFeatures })).json() as RoomResponse;
+    const joined = await (await request(`/api/rooms/${created.code}/join`, { name: 'Игрок' })).json() as RoomResponse;
+    const second = await (await request(`/api/rooms/${created.code}/join`, { name: 'Второй' })).json() as RoomResponse;
+    const connect = async (token: string) => {
+      const response = await workerExports.default.fetch(`https://local/api/rooms/${created.code}/ws?token=${token}`, { headers: { Upgrade: 'websocket' } });
+      const socket = response.webSocket!;
+      socket.accept();
+      return socket;
+    };
+    const host = await connect(created.token);
+    const friend = await connect(joined.token);
+    const other = await connect(second.token);
+    const send = (socket: WebSocket, token: string, revision: number, type: string, actionId: string, payload?: Record<string, unknown>) => socket.send(JSON.stringify({ roomId: created.roomId, sessionToken: token, actionId, expectedRevision: revision, type, payload }));
+    send(host, created.token, 2, 'start', 'auction-start');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    send(host, created.token, 3, 'select', 'auction-select', { questionId: 'n-1-1-1' });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    send(host, created.token, 4, 'placeStake', 'stake-host', { stake: 100 });
+    send(friend, joined.token, 4, 'placeStake', 'stake-friend', { stake: 100 });
+    send(other, second.token, 4, 'placeStake', 'stake-second', { stake: 100 });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    const restored = await (await request(`/api/rooms/${created.code}/join`, { token: joined.token })).json() as RoomResponse & { state: { stakes: Record<string, number> } };
+    expect(Object.keys(restored.state.stakes)).toHaveLength(2);
+    host.close(); friend.close(); other.close();
+  });
+
+  it('применяет ручную поправку счёта при сетевой гонке ревизий', async () => {
+    const created = await (await request('/api/rooms', { name: 'Ведущий', pack: demoPack, features: defaultFeatures })).json() as RoomResponse;
+    const joined = await (await request(`/api/rooms/${created.code}/join`, { name: 'Игрок' })).json() as RoomResponse;
+    const response = await workerExports.default.fetch(`https://local/api/rooms/${created.code}/ws?token=${created.token}`, { headers: { Upgrade: 'websocket' } });
+    const host = response.webSocket!;
+    host.accept();
+    host.send(JSON.stringify({ roomId: created.roomId, sessionToken: created.token, actionId: 'score-stale', expectedRevision: 0, type: 'adjustScore', payload: { playerId: joined.playerId, delta: 777 } }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const restored = await (await request(`/api/rooms/${created.code}/join`, { token: joined.token })).json() as RoomResponse & { state: { players: Array<{ score: number }> } };
+    expect(restored.state.players[0]?.score).toBe(777);
+    host.close();
+  });
+
+  it('загружает и возвращает медиа вопроса и правильного ответа', async () => {
+    const created = await (await request('/api/rooms', { name: 'Ведущий', pack: demoPack, features: defaultFeatures })).json() as RoomResponse;
+    const upload = await workerExports.default.fetch(`https://local/api/rooms/${created.code}/media`, {
+      method: 'POST',
+      headers: { 'content-type': 'image/png', 'x-media-kind': 'image', 'x-session-token': created.token },
+      body: new Uint8Array([137, 80, 78, 71]),
+    });
+    expect(upload.status).toBe(200);
+    const media = await upload.json() as { id: string; src: string };
+    expect(media.src).toContain('/api/rooms/');
+    const downloaded = await workerExports.default.fetch(`https://local${media.src}`);
+    expect(downloaded.status).toBe(200);
+    expect(downloaded.headers.get('content-type')).toBe('image/png');
+    expect(new Uint8Array(await downloaded.arrayBuffer())).toEqual(new Uint8Array([137, 80, 78, 71]));
+  });
+
+  it('разрешает GitHub Pages обращаться к API и не выдаёт доступ другому источнику', async () => {
+    const origin = 'https://semyon-maria.github.io';
+    const preflight = await workerExports.default.fetch('https://local/api/rooms', {
+      method: 'OPTIONS',
+      headers: { Origin: origin, 'Access-Control-Request-Method': 'POST' },
+    });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get('Access-Control-Allow-Origin')).toBe(origin);
+    expect(preflight.headers.get('Access-Control-Allow-Headers')).toContain('x-session-token');
+
+    const health = await workerExports.default.fetch('https://local/api/health', { headers: { Origin: origin } });
+    expect(health.headers.get('Access-Control-Allow-Origin')).toBe(origin);
+    const other = await workerExports.default.fetch('https://local/api/health', { headers: { Origin: 'https://example.com' } });
+    expect(other.headers.get('Access-Control-Allow-Origin')).toBeNull();
+  });
+
+  it('не пускает чужой токен и возвращает понятную ошибку', async () => {
+    const response = await request('/api/rooms/NOPE99/join', { token: 'invalid-token-123456' });
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: 'Комната не найдена' });
+  });
+});
+
+
+describe('Боты в комнате', () => {
+  interface BotRoomResponse extends RoomResponse {
+    state: RoomResponse['state'] & {
+      revision: number;
+      phase: string;
+      players: Array<{ id: string; name: string; score: number; isBot?: boolean; botSkill?: number }>;
+      buzz: { playerId: string; answer?: string } | null;
+      stakes: Record<string, number>;
+      answerCounts?: { blitz: number; final: number };
+    };
+  }
+
+  async function createWithBots(count = 1, features = defaultFeatures, pack = trialPack, settings = { ...defaultRoomSettings, falseStarts: false }): Promise<BotRoomResponse> {
+    const response = await request('/api/rooms', { name: 'Ведущий', pack, features, settings, bots: count });
+    expect(response.status).toBe(200);
+    return response.json() as Promise<BotRoomResponse>;
+  }
+
+  async function openSocket(room: BotRoomResponse, token: string): Promise<WebSocket> {
+    const response = await workerExports.default.fetch(`https://local/api/rooms/${room.code}/ws?token=${token}`, { headers: { Upgrade: 'websocket' } });
+    expect(response.status).toBe(101);
+    const socket = response.webSocket!;
+    socket.accept();
+    return socket;
+  }
+
+  function send(socket: WebSocket, room: BotRoomResponse, type: string, actionId: string, payload?: Record<string, unknown>) {
+    socket.send(JSON.stringify({ roomId: room.roomId, sessionToken: room.token, actionId, expectedRevision: room.state.revision, type, payload }));
+  }
+
+  async function restore(room: BotRoomResponse): Promise<BotRoomResponse> {
+    return (await request(`/api/rooms/${room.code}/join`, { token: room.token })).json() as Promise<BotRoomResponse>;
+  }
+
+  it('создаёт пробную комнату с тремя готовыми ботами и соблюдает общий лимит', async () => {
+    const room = await createWithBots(3);
+    expect(room.state.players).toHaveLength(3);
+    expect(room.state.players.every((player) => player.isBot && player.botSkill! > 0)).toBe(true);
+    const full = await createWithBots(8);
+    const join = await request(`/api/rooms/${full.code}/join`, { name: 'Лишний' });
+    expect(join.status).toBe(409);
+  });
+
+  it('позволяет только ведущему добавлять и удалять ботов, сохраняет их при смене настроек', async () => {
+    const room = await createWithBots();
+    const friend = await (await request(`/api/rooms/${room.code}/join`, { name: 'Друг' })).json() as BotRoomResponse;
+    const host = await openSocket(room, room.token);
+    const guest = await openSocket(room, friend.token);
+    send(guest, friend, 'addBot', 'guest-add');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect((await restore(room)).state.players).toHaveLength(2);
+
+    send(host, room, 'addBot', 'host-add');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    let current = await restore(room);
+    const added = current.state.players.find((player) => player.name === 'Макс');
+    expect(added?.isBot).toBe(true);
+    send(host, current, 'features', 'features', { streak: true, duel: true, blitz: true, missions: true, jackpot: true });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    current = await restore(current);
+    expect(current.state.players.find((player) => player.id === added?.id)?.isBot).toBe(true);
+
+    send(host, current, 'removeBot', 'remove', { playerId: added?.id });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect((await restore(current)).state.players).toHaveLength(2);
+    host.close(); guest.close();
+  });
+
+  it('фиксирует сигнал бота на сервере и показывает его реплику ведущему', async () => {
+    const room = await createWithBots(2);
+    const host = await openSocket(room, room.token);
+    send(host, room, 'start', 'bot-start');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    let current = await restore(room);
+    send(host, current, 'select', 'bot-select', { questionId: 'trial-normal' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    current = await restore(current);
+    send(host, current, 'openBuzz', 'bot-open');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    current = await restore(current);
+    const bot = current.state.players.find((player) => player.isBot)!;
+    send(host, current, 'bot', 'bot-buzz', { playerId: bot.id, action: 'buzz' });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    current = await restore(current);
+    expect(current.state.phase).toBe('answering');
+    expect(current.state.buzz?.playerId).toBe(bot.id);
+    expect(current.state.buzz?.answer).toBeTruthy();
+
+    send(host, current, 'verdict', 'bot-verdict', { correct: true });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect((await restore(current)).state.phase).toBe('answerReveal');
+    host.close();
+  });
+
+  it('сам выбирает ставку и письменный ответ бота без раскрытия ответов клиенту', async () => {
+    const room = await createWithBots(2, defaultFeatures, trialPack, { ...defaultRoomSettings, falseStarts: false, showHostAnswers: false });
+    const host = await openSocket(room, room.token);
+    send(host, room, 'start', 'stake-start');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    let current = await restore(room);
+    send(host, current, 'select', 'stake-select', { questionId: 'trial-auction' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    current = await restore(current);
+    const bot = current.state.players.find((player) => player.isBot)!;
+    send(host, current, 'bot', 'bot-stake', { playerId: bot.id, action: 'placeStake' });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    current = await restore(current);
+    expect(current.state.stakes[bot.id]).toBeGreaterThan(0);
+    expect(JSON.stringify(current.state)).not.toContain('Триатлон');
+
+    send(host, current, 'bot', 'bot-buzz-human', { playerId: current.state.players[0]!.id, action: 'buzz' });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect((await restore(current)).state.phase).toBe('questionPreview');
+    send(host, current, 'openBuzz', 'auction-open');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    current = await restore(current);
+    expect(current.state.phase).toBe('answering');
+    expect(current.state.buzz?.playerId).toBe(bot.id);
+    expect(current.state.buzz?.answer).toBeTruthy();
+    host.close();
+  });
+
+  it('открывает ответ ведущего при одновременной ставке бота', async () => {
+    const room = await createWithBots(2);
+    const host = await openSocket(room, room.token);
+    const commandErrors: Array<{ actionId?: string; code: string; message: string }> = [];
+    host.addEventListener('message', (event) => {
+      const data = JSON.parse(String(event.data));
+      if (data.type === 'error') commandErrors.push(data);
+    });
+    send(host, room, 'start', 'race-start');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    let current = await restore(room);
+    send(host, current, 'select', 'race-select', { questionId: 'trial-auction' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    current = await restore(current);
+    const bot = current.state.players.find((player) => player.isBot)!;
+    send(host, current, 'bot', 'race-stake', { playerId: bot.id, action: 'placeStake' });
+    send(host, current, 'openBuzz', 'race-open');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(commandErrors).toEqual([]);
+    expect((await restore(current)).state.phase).toBe('answering');
+    host.close();
+  });
+
+  it('не сообщает об ошибке при опоздавшей фоновой команде бота', async () => {
+    const room = await createWithBots(2);
+    const host = await openSocket(room, room.token);
+    const commandErrors: Array<{ actionId?: string; code: string; message: string }> = [];
+    host.addEventListener('message', (event) => {
+      const data = JSON.parse(String(event.data));
+      if (data.type === 'error') commandErrors.push(data);
+    });
+    send(host, room, 'start', 'late-start');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    let current = await restore(room);
+    send(host, current, 'select', 'late-select', { questionId: 'trial-auction' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    current = await restore(current);
+    send(host, current, 'openBuzz', 'late-open');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    current = await restore(current);
+    const bot = current.state.players.find((player) => player.isBot)!;
+    send(host, current, 'bot', 'late-stake', { playerId: bot.id, action: 'placeStake' });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(commandErrors).toEqual([]);
+    expect((await restore(current)).state.phase).toBe('answering');
+    host.close();
+  });
+
+  it('проводит устный финал через серверные вердикты ведущего', async () => {
+    const finalPack = { ...trialPack, rounds: [trialPack.rounds[1]!] };
+    const room = await createWithBots(3, defaultFeatures, finalPack, { ...defaultRoomSettings, oralGame: true });
+    const host = await openSocket(room, room.token);
+    const commandErrors: Array<{ actionId?: string; code: string; message: string }> = [];
+    host.addEventListener('message', (event) => {
+      const data = JSON.parse(String(event.data));
+      if (data.type === 'error') commandErrors.push(data);
+    });
+    send(host, room, 'start', 'oral-start');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    let current = await restore(room);
+    send(host, current, 'select', 'oral-select', { questionId: 'trial-final' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    current = await restore(current);
+    const bot = current.state.players.find((player) => player.isBot)!;
+    send(host, current, 'bot', 'oral-stake', { playerId: bot.id, action: 'placeStake' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    current = await restore(current);
+    const stake = current.state.stakes[bot.id]!;
+    expect(stake).toBeGreaterThan(0);
+    send(host, current, 'finalVerdict', 'oral-verdict', { playerId: bot.id, correct: true });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    current = await restore(current);
+    expect(current.state.answerCounts?.final).toBe(1);
+    for (const other of current.state.players.filter((player) => player.id !== bot.id)) {
+      send(host, current, 'finalVerdict', `oral-verdict-${other.id}`, { playerId: other.id, correct: false });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    current = await restore(current);
+    expect(commandErrors).toEqual([]);
+    expect(current.state.answerCounts?.final).toBe(3);
+    send(host, current, 'next', 'oral-finish');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    current = await restore(current);
+    expect(current.state.phase).toBe('results');
+    expect(current.state.players.find((player) => player.id === bot.id)?.score).toBe(stake);
+    host.close();
+  });
+
+  it('отправляет письменный ответ бота в блице и сообщает только количество ответов', async () => {
+    const shortPack = structuredClone(trialPack);
+    shortPack.rounds[0]!.themes = [{ ...shortPack.rounds[0]!.themes[0]!, questions: [shortPack.rounds[0]!.themes[0]!.questions[0]!] }];
+    const room = await createWithBots(2, { streak: true, duel: true, blitz: true, missions: true, jackpot: true }, shortPack);
+    const host = await openSocket(room, room.token);
+    send(host, room, 'start', 'written-start');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    let current = await restore(room);
+    send(host, current, 'select', 'written-select', { questionId: 'trial-image' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    current = await restore(current);
+    send(host, current, 'reveal', 'written-reveal');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    current = await restore(current);
+    send(host, current, 'next', 'written-next');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    current = await restore(current);
+    expect(current.state.phase).toBe('blitz');
+    const bot = current.state.players.find((player) => player.isBot)!;
+    send(host, current, 'bot', 'bot-written', { playerId: bot.id, action: 'submitWritten' });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    current = await restore(current);
+    expect(current.state.answerCounts?.blitz).toBe(1);
+    expect(JSON.stringify(current.state)).not.toContain('Париж');
+    host.close();
+  });
+});

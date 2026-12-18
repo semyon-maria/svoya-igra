@@ -1,0 +1,28 @@
+{
+  "assets": [
+    {
+      "files": ["pine-garland.webp", "pine-footer.webp"],
+      "title": "Christmas borders",
+      "source": "https://publicdomainvectors.org/en/free-clipart/Christmas-borders/66232.html",
+      "license": "Public Domain",
+      "licenseUrl": "https://publicdomainvectors.org/en/public-domain/",
+      "changes": "The top and bottom pine borders were cropped from the source SVG and optimized as transparent WebP images. All silver snowflake ornaments were removed and the surrounding pine texture was restored. No snowflakes or watermarks remain in either branch image."
+    },
+    {
+      "files": ["snow-crystal.svg"],
+      "title": "Snow crystal 1 by Icooon Mono",
+      "source": "https://www.svgrepo.com/svg/481918/snow-crystal-1/",
+      "license": "Public Domain",
+      "licenseUrl": "https://www.svgrepo.com/page/licensing/#PD",
+      "changes": "The ready-made crystal was recolored muted winter blue and is animated with CSS as part of the snowfall."
+    },
+    {
+      "files": ["snow-crystal-fine.svg"],
+      "title": "Snowflake art vector",
+      "source": "https://publicdomainvectors.org/en/free-clipart/Snowflake-art-vector/2962.html",
+      "license": "Public Domain",
+      "licenseUrl": "https://publicdomainvectors.org/en/public-domain/",
+      "changes": "The original ready-made ice crystal is preserved and animated with CSS as part of the snowfall. No watermark is present."
+    }
+  ]
+}

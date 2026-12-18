@@ -1,0 +1,762 @@
+import { blitzBank, type BlitzQuestion } from './blitzBank';
+import type { GameCommand } from './commands';
+import { advanceMission, createMission, type Mission, type MissionId } from './missions';
+import { validatePack } from './pack';
+import { addJackpotPenalty, applyStreak, resolveDuel, scoreBlitzAnswer } from './scoring';
+import { normalizeAnswer } from './text';
+import { defaultRoomSettings, type FeatureSettings, type GamePack, type Question, type RoomSettings } from './types';
+
+export type GamePhase =
+  | 'lobby'
+  | 'roundIntro'
+  | 'board'
+  | 'questionPreview'
+  | 'reading'
+  | 'buzzOpen'
+  | 'answering'
+  | 'answerReveal'
+  | 'blitz'
+  | 'final'
+  | 'results'
+  | 'paused';
+
+export interface PlayerState {
+  id: string;
+  name: string;
+  score: number;
+  connected: boolean;
+  isBot?: boolean;
+  botSkill?: number;
+}
+
+export interface WrittenAnswer {
+  value: string;
+  receivedAt: number;
+}
+
+export interface BlitzState {
+  questions: BlitzQuestion[];
+  index: number;
+  startedAt: number;
+  answers: Record<string, WrittenAnswer>;
+}
+
+export interface DuelState {
+  challengerId: string;
+  opponentId: string;
+  stake: 100 | 200 | 300;
+  attempts: number;
+}
+
+interface VerdictSnapshot {
+  players: PlayerState[];
+  pack: GamePack;
+  missions: Record<string, Mission>;
+  streaks: Record<string, number>;
+  jackpot: number;
+  activePlayerId: string;
+  excludedPlayerIds: string[];
+  buzz: GameState['buzz'];
+  duel?: DuelState;
+}
+
+export interface GameState {
+  revision: number;
+  phase: GamePhase;
+  pausedFrom?: Exclude<GamePhase, 'paused'>;
+  hostId: string;
+  activePlayerId: string;
+  players: PlayerState[];
+  pack: GamePack;
+  features: FeatureSettings;
+  settings: RoomSettings;
+  currentRoundIndex: number;
+  currentQuestionId: string | null;
+  readingEndsAt: number | null;
+  buzzStartedAt: number | null;
+  buzzEndsAt: number | null;
+  earlyBuzzPlayerIds: string[];
+  appeals: Array<{ playerId: string; choice: 'for' | 'against' }>;
+  buzz: { playerId: string; receivedAt: number; answer?: string } | null;
+  excludedPlayerIds: string[];
+  forcedPlayerId: string | null;
+  processedActionIds: string[];
+  streaks: Record<string, number>;
+  missions: Record<string, Mission>;
+  usedDuels: string[];
+  duel: DuelState | null;
+  stakes: Record<string, number>;
+  goldenQuestionId: string | null;
+  jackpot: number;
+  blitz: BlitzState | null;
+  finalAnswers: Record<string, WrittenAnswer>;
+  oralFinalVerdicts: Record<string, boolean>;
+  answerCounts?: { blitz: number; final: number };
+  submittedPlayerIds?: { blitz: string[]; final: string[] };
+  canUndoVerdict?: boolean;
+  lastVerdict: VerdictSnapshot | null;
+  log: string[];
+}
+
+export interface BuzzResult {
+  state: GameState;
+  accepted: boolean;
+  receivedAt?: number;
+}
+
+function seededRandom(seed: number): () => number {
+  let value = seed >>> 0;
+  return () => {
+    value += 0x6d2b79f5;
+    let result = value;
+    result = Math.imul(result ^ (result >>> 15), result | 1);
+    result ^= result + Math.imul(result ^ (result >>> 7), result | 61);
+    return ((result ^ (result >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function chooseGoldenQuestion(pack: GamePack, seed: number, enabled: boolean): string | null {
+  if (!enabled) return null;
+  const standardRounds = pack.rounds.filter((round) => round.kind === 'standard');
+  const lastRound = standardRounds.at(-1);
+  if (!lastRound) return null;
+  const questions = lastRound.themes.flatMap((theme) => theme.questions)
+    .filter((question) => question.kind === 'normal');
+  const secondHalf = questions.slice(Math.floor(questions.length / 2));
+  if (!secondHalf.length) return null;
+  const index = Math.floor(seededRandom(seed)() * secondHalf.length);
+  return secondHalf[index]?.id ?? null;
+}
+
+function assignMissions(playerIds: string[], seed: number, enabled: boolean): Record<string, Mission> {
+  if (!enabled) return {};
+  const ids: MissionId[] = ['two-themes', 'after-error', 'high-value'];
+  return Object.fromEntries(playerIds.map((playerId, index) => [
+    playerId,
+    createMission(ids[(index + seed) % ids.length] ?? 'two-themes'),
+  ]));
+}
+
+function createBlitz(seed: number, enabled: boolean): BlitzState | null {
+  if (!enabled) return null;
+  const random = seededRandom(seed + 91);
+  const questions = [...blitzBank];
+  for (let index = questions.length - 1; index > 0; index -= 1) {
+    const other = Math.floor(random() * (index + 1));
+    [questions[index], questions[other]] = [questions[other]!, questions[index]!];
+  }
+  return { questions: questions.slice(0, 5), index: 0, startedAt: 0, answers: {} };
+}
+
+export function createGame(
+  sourcePack: GamePack,
+  playerIds: string[],
+  features: FeatureSettings,
+  seed: number,
+  hostId = playerIds[0] ?? 'host',
+  settings: RoomSettings = defaultRoomSettings,
+): GameState {
+  const pack = structuredClone(validatePack(sourcePack));
+  const firstPlayer = playerIds[0] ?? hostId;
+  return {
+    revision: 0,
+    phase: 'lobby',
+    hostId,
+    activePlayerId: firstPlayer,
+    players: playerIds.map((id) => ({ id, name: id, score: 0, connected: true })),
+    pack,
+    features: { ...features },
+    settings: { ...settings },
+    currentRoundIndex: 0,
+    currentQuestionId: null,
+    readingEndsAt: null,
+    buzzStartedAt: null,
+    buzzEndsAt: null,
+    earlyBuzzPlayerIds: [],
+    appeals: [],
+    buzz: null,
+    excludedPlayerIds: [],
+    forcedPlayerId: null,
+    processedActionIds: [],
+    streaks: Object.fromEntries(playerIds.map((id) => [id, 0])),
+    missions: assignMissions(playerIds, seed, features.missions),
+    usedDuels: [],
+    duel: null,
+    stakes: {},
+    goldenQuestionId: chooseGoldenQuestion(pack, seed, features.jackpot),
+    jackpot: 0,
+    blitz: createBlitz(seed, features.blitz),
+    finalAnswers: {},
+    oralFinalVerdicts: {},
+    lastVerdict: null,
+    log: [],
+  };
+}
+
+function changed(state: GameState, actionId: string, changes: Partial<GameState>): GameState {
+  return {
+    ...state,
+    ...changes,
+    revision: state.revision + 1,
+    processedActionIds: [...state.processedActionIds, actionId],
+  };
+}
+
+function findQuestion(state: GameState, questionId: string): {
+  question: Question;
+  themeId: string;
+  roundIndex: number;
+} | null {
+  for (let roundIndex = 0; roundIndex < state.pack.rounds.length; roundIndex += 1) {
+    const round = state.pack.rounds[roundIndex]!;
+    for (const theme of round.themes) {
+      const question = theme.questions.find((item) => item.id === questionId);
+      if (question) return { question, themeId: theme.id, roundIndex };
+    }
+  }
+  return null;
+}
+
+function currentQuestion(state: GameState): Question | null {
+  return state.currentQuestionId ? findQuestion(state, state.currentQuestionId)?.question ?? null : null;
+}
+
+function readingDuration(question: Question, settings: RoomSettings): number {
+  const calculated = Math.ceil(question.questionText.length / settings.readingSpeed * 1000);
+  return Math.max(1500, Math.min(30000, calculated));
+}
+
+type QuestionTimers = Pick<GameState, 'readingEndsAt' | 'buzzStartedAt' | 'buzzEndsAt' | 'earlyBuzzPlayerIds'>;
+
+function clearQuestionTimers(): QuestionTimers {
+  return { readingEndsAt: null, buzzStartedAt: null, buzzEndsAt: null, earlyBuzzPlayerIds: [] };
+}
+
+function openQuestionTimers(settings: RoomSettings): QuestionTimers {
+  const openedAt = Date.now();
+  return {
+    readingEndsAt: null,
+    buzzStartedAt: openedAt,
+    buzzEndsAt: openedAt + settings.buzzSeconds * 1000,
+    earlyBuzzPlayerIds: [],
+  };
+}
+
+export function normalizeGameState(state: GameState): GameState {
+  return {
+    ...state,
+    settings: { ...defaultRoomSettings, ...state.settings },
+    readingEndsAt: state.readingEndsAt ?? null,
+    buzzStartedAt: state.buzzStartedAt ?? null,
+    buzzEndsAt: state.buzzEndsAt ?? null,
+    earlyBuzzPlayerIds: state.earlyBuzzPlayerIds ?? [],
+    appeals: state.appeals ?? [],
+    oralFinalVerdicts: state.oralFinalVerdicts ?? {},
+  };
+}
+
+function markPlayed(state: GameState, questionId: string): GamePack {
+  return {
+    ...state.pack,
+    rounds: state.pack.rounds.map((round) => ({
+      ...round,
+      themes: round.themes.map((theme) => ({
+        ...theme,
+        questions: theme.questions.map((question) => question.id === questionId ? { ...question, played: true } : question),
+      })),
+    })),
+  };
+}
+
+function setScore(players: PlayerState[], playerId: string, score: number): PlayerState[] {
+  return players.map((player) => player.id === playerId ? { ...player, score } : player);
+}
+
+function snapshot(state: GameState): VerdictSnapshot {
+  return {
+    players: structuredClone(state.players),
+    pack: structuredClone(state.pack),
+    missions: structuredClone(state.missions),
+    streaks: { ...state.streaks },
+    jackpot: state.jackpot,
+    activePlayerId: state.activePlayerId,
+    excludedPlayerIds: [...state.excludedPlayerIds],
+    buzz: state.buzz ? { ...state.buzz } : null,
+    ...(state.duel ? { duel: { ...state.duel } } : {}),
+  };
+}
+
+export function buzz(state: GameState, playerId: string, actionId: string, receivedAt: number): BuzzResult {
+  if (state.processedActionIds.includes(actionId)) return { state, accepted: false };
+  const playerExists = state.players.some((player) => player.id === playerId) && playerId !== state.hostId;
+  const duelAllows = !state.duel || [state.duel.challengerId, state.duel.opponentId].includes(playerId);
+  const readingAllowed = state.phase === 'reading' && !state.settings.falseStarts;
+  const windowOpen = state.phase === 'buzzOpen' && (!state.buzzEndsAt || receivedAt <= state.buzzEndsAt);
+  if (
+    (!readingAllowed && !windowOpen)
+    || state.buzz
+    || !playerExists
+    || !duelAllows
+    || state.excludedPlayerIds.includes(playerId)
+    || state.earlyBuzzPlayerIds.includes(playerId)
+  ) {
+    return { state, accepted: false };
+  }
+  if (state.settings.buzzMode === 'randomEarly' && state.phase === 'buzzOpen') {
+    const earlyWindowEnds = (state.buzzStartedAt ?? receivedAt) + 300;
+    if (receivedAt <= earlyWindowEnds) {
+      return {
+        accepted: true,
+        receivedAt,
+        state: changed(state, actionId, { earlyBuzzPlayerIds: [...state.earlyBuzzPlayerIds, playerId] }),
+      };
+    }
+    if (state.earlyBuzzPlayerIds.length > 0) return { state, accepted: false };
+  }
+  return {
+    accepted: true,
+    receivedAt,
+    state: changed(state, actionId, {
+      phase: 'answering',
+      buzz: { playerId, receivedAt },
+      ...clearQuestionTimers(),
+    }),
+  };
+}
+
+function reveal(state: GameState, actionId: string): GameState {
+  if (!state.currentQuestionId || !['questionPreview', 'reading', 'buzzOpen', 'answering'].includes(state.phase)) return state;
+  return changed(state, actionId, {
+    phase: 'answerReveal',
+    pack: markPlayed(state, state.currentQuestionId),
+    buzz: null,
+    ...clearQuestionTimers(),
+  });
+}
+
+function resolveCorrect(state: GameState, actionId: string, playerId: string): GameState {
+  const found = currentQuestion(state);
+  if (!found || !state.currentQuestionId) return state;
+  const before = snapshot(state);
+  const player = state.players.find((item) => item.id === playerId);
+  if (!player) return state;
+
+  if (state.duel) {
+    const firstScore = state.players.find((item) => item.id === state.duel?.challengerId)?.score ?? 0;
+    const secondScore = state.players.find((item) => item.id === state.duel?.opponentId)?.score ?? 0;
+    const winner = playerId === state.duel.challengerId ? 'a' : 'b';
+    const scores = resolveDuel(firstScore, secondScore, state.duel.stake, winner);
+    const players = setScore(setScore(state.players, state.duel.challengerId, scores.a), state.duel.opponentId, scores.b);
+    return changed(state, actionId, {
+      players,
+      phase: 'answerReveal',
+      pack: markPlayed(state, state.currentQuestionId),
+      activePlayerId: playerId,
+      buzz: null,
+      duel: null,
+      lastVerdict: before,
+      appeals: [],
+      ...clearQuestionTimers(),
+    });
+  }
+
+  const stake = found.kind === 'auction'
+    ? state.stakes[playerId] ?? found.price
+    : found.price * (found.kind === 'cat' ? state.settings.catMultiplier : 1);
+  const previousStreak = state.streaks[playerId] ?? 0;
+  const canStreak = state.features.streak && found.kind === 'normal';
+  const baseAward = canStreak ? applyStreak(stake, previousStreak) : stake;
+  const isGolden = state.features.jackpot && state.goldenQuestionId === found.id;
+  const goldenAward = isGolden ? state.jackpot : 0;
+  let players = setScore(state.players, playerId, player.score + baseAward + goldenAward);
+  let missions = state.missions;
+  const mission = state.features.missions && found.kind === 'normal' ? state.missions[playerId] : undefined;
+  if (mission) {
+    const afterError = state.excludedPlayerIds.length > 0;
+    const advanced = advanceMission(mission, {
+      type: 'correct',
+      themeId: findQuestion(state, found.id)?.themeId ?? '',
+      price: found.price,
+      afterError,
+    });
+    const bonus = advanced.completed && !advanced.bonusPaid ? 300 : 0;
+    if (bonus) players = setScore(players, playerId, (players.find((item) => item.id === playerId)?.score ?? 0) + bonus);
+    missions = { ...missions, [playerId]: { ...advanced, bonusPaid: advanced.bonusPaid || bonus > 0 } };
+  }
+
+  return changed(state, actionId, {
+    players,
+    missions,
+    phase: 'answerReveal',
+    pack: markPlayed(state, state.currentQuestionId),
+    activePlayerId: playerId,
+    buzz: null,
+    jackpot: isGolden ? 0 : state.jackpot,
+    streaks: { ...state.streaks, [playerId]: previousStreak + 1 },
+    lastVerdict: before,
+    appeals: [],
+    ...clearQuestionTimers(),
+    log: [...state.log, `${playerId}: +${baseAward + goldenAward}`],
+  });
+}
+
+function resolveWrong(state: GameState, actionId: string, playerId: string): GameState {
+  const question = currentQuestion(state);
+  if (!question || !state.currentQuestionId) return state;
+  const before = snapshot(state);
+
+  if (state.duel) {
+    const attempts = state.duel.attempts + 1;
+    const excluded = [...new Set([...state.excludedPlayerIds, playerId])];
+    const finished = attempts >= 2;
+    return changed(state, actionId, {
+      phase: finished ? 'answerReveal' : 'buzzOpen',
+      pack: finished ? markPlayed(state, state.currentQuestionId) : state.pack,
+      duel: finished ? null : { ...state.duel, attempts },
+      excludedPlayerIds: excluded,
+      buzz: null,
+      lastVerdict: before,
+      appeals: [],
+      ...(finished ? clearQuestionTimers() : openQuestionTimers(state.settings)),
+    });
+  }
+
+  const player = state.players.find((item) => item.id === playerId);
+  if (!player) return state;
+  const stake = question.kind === 'auction'
+    ? state.stakes[playerId] ?? question.price
+    : question.price * (question.kind === 'cat' ? state.settings.catMultiplier : 1);
+  const penaltyEnabled = question.kind === 'auction'
+    ? state.settings.auctionPenalty
+    : question.kind === 'cat' ? state.settings.catPenalty : state.settings.normalPenalty;
+  const penalty = penaltyEnabled ? stake : 0;
+  const excluded = [...new Set([...state.excludedPlayerIds, playerId])];
+  const singleResponder = question.kind !== 'normal' || state.forcedPlayerId !== null;
+  const eligible = state.players.filter((item) => !excluded.includes(item.id));
+  const finished = singleResponder || eligible.length === 0;
+  const jackpot = state.features.jackpot && question.kind === 'normal'
+    ? addJackpotPenalty(state.jackpot, penalty)
+    : state.jackpot;
+  return changed(state, actionId, {
+    players: setScore(state.players, playerId, player.score - penalty),
+    phase: finished ? 'answerReveal' : 'buzzOpen',
+    pack: finished ? markPlayed(state, state.currentQuestionId) : state.pack,
+    excludedPlayerIds: excluded,
+    buzz: null,
+    jackpot,
+    streaks: { ...state.streaks, [playerId]: 0 },
+    lastVerdict: before,
+    appeals: [],
+    ...(finished ? clearQuestionTimers() : openQuestionTimers(state.settings)),
+    log: [...state.log, `${playerId}: −${penalty}`],
+  });
+}
+
+function startBlitz(state: GameState, actionId: string): GameState {
+  if (!state.blitz) return state;
+  return changed(state, actionId, {
+    phase: 'blitz',
+    currentQuestionId: null,
+    blitz: { ...state.blitz, startedAt: Date.now(), answers: {} },
+  });
+}
+
+function moveToFinalOrResults(state: GameState, actionId: string): GameState {
+  const finalIndex = state.pack.rounds.findIndex((round) => round.kind === 'final');
+  if (finalIndex >= 0) {
+    return changed(state, actionId, { phase: 'board', currentRoundIndex: finalIndex, currentQuestionId: null, ...clearQuestionTimers() });
+  }
+  return changed(state, actionId, { phase: 'results', currentQuestionId: null, ...clearQuestionTimers() });
+}
+
+function advanceAfterReveal(state: GameState, actionId: string): GameState {
+  const round = state.pack.rounds[state.currentRoundIndex];
+  if (!round) return state;
+  const allPlayed = round.themes.every((theme) => theme.questions.every((question) => question.played));
+  if (!allPlayed) {
+    return changed(state, actionId, {
+      phase: 'board', currentQuestionId: null, buzz: null, excludedPlayerIds: [], forcedPlayerId: null, stakes: {}, duel: null,
+      appeals: [], ...clearQuestionTimers(),
+    });
+  }
+  const nextStandard = state.pack.rounds.findIndex((item, index) => index > state.currentRoundIndex && item.kind === 'standard');
+  if (nextStandard >= 0) {
+    return changed(state, actionId, { phase: 'board', currentRoundIndex: nextStandard, currentQuestionId: null, excludedPlayerIds: [], stakes: {}, appeals: [], ...clearQuestionTimers() });
+  }
+  if (state.features.blitz && state.blitz && state.blitz.index === 0 && state.blitz.startedAt === 0) {
+    return startBlitz(state, actionId);
+  }
+  return moveToFinalOrResults(state, actionId);
+}
+
+function scoreCurrentBlitz(state: GameState): Pick<GameState, 'players' | 'blitz'> {
+  if (!state.blitz) return { players: state.players, blitz: null };
+  const question = state.blitz.questions[state.blitz.index];
+  if (!question) return { players: state.players, blitz: state.blitz };
+  const accepted = [question.answerText, ...question.acceptedAnswers].map(normalizeAnswer);
+  let players = state.players;
+  for (const player of state.players) {
+    const answer = state.blitz.answers[player.id];
+    if (!answer) continue;
+    const correct = accepted.includes(normalizeAnswer(answer.value));
+    const elapsed = answer.receivedAt - state.blitz.startedAt;
+    const delta = state.settings.separateBlitzVerdicts ? scoreBlitzAnswer(correct, elapsed, 15000) : correct ? 200 : 0;
+    players = setScore(players, player.id, player.score + delta);
+  }
+  return {
+    players,
+    blitz: { ...state.blitz, index: state.blitz.index + 1, answers: {}, startedAt: Date.now() },
+  };
+}
+
+function finishFinal(state: GameState, actionId: string): GameState {
+  const question = currentQuestion(state);
+  if (!question) return state;
+  const accepted = [question.answerText, ...question.acceptedAnswers].map(normalizeAnswer);
+  let players = state.players;
+  for (const player of state.players) {
+    const answer = state.finalAnswers[player.id];
+    const correct = state.settings.oralGame
+      ? state.oralFinalVerdicts[player.id]
+      : answer ? accepted.includes(normalizeAnswer(answer.value)) : undefined;
+    if (correct === undefined) continue;
+    const stake = state.stakes[player.id] ?? (player.score > 0 ? player.score : 100);
+    players = setScore(players, player.id, player.score + (correct ? stake : -stake));
+  }
+  const pack = markPlayed(state, question.id);
+  const round = pack.rounds[state.currentRoundIndex];
+  const hasMore = state.settings.playAllFinal && round?.kind === 'final'
+    && round.themes.some((theme) => theme.questions.some((item) => !item.played));
+  return changed(state, actionId, {
+    players,
+    phase: hasMore ? 'board' : 'results',
+    pack,
+    currentQuestionId: hasMore ? null : state.currentQuestionId,
+    finalAnswers: {},
+    oralFinalVerdicts: {},
+    stakes: {},
+    appeals: [],
+  });
+}
+
+export function applyCommand(state: GameState, command: GameCommand): GameState {
+  if (state.processedActionIds.includes(command.actionId)) return state;
+  const isHost = command.actorId === state.hostId;
+
+  if (command.type === 'buzz') {
+    return buzz(state, command.actorId, command.actionId, command.receivedAt).state;
+  }
+  if (command.type === 'start') {
+    if (!isHost || state.phase !== 'lobby' || state.players.length < 2) return state;
+    return changed(state, command.actionId, { phase: 'board', activePlayerId: state.players[0]?.id ?? state.hostId });
+  }
+  if (command.type === 'select') {
+    const found = findQuestion(state, command.questionId);
+    if (state.phase !== 'board' || !found || found.roundIndex !== state.currentRoundIndex || found.question.played) return state;
+    if (!isHost && (!state.settings.allowPlayerSelection || command.actorId !== state.activePlayerId)) return state;
+    const isFinal = state.pack.rounds[state.currentRoundIndex]?.kind === 'final';
+    const phase = isFinal ? 'final' : found.question.kind === 'normal' ? 'reading' : 'questionPreview';
+    return changed(state, command.actionId, {
+      phase,
+      currentQuestionId: command.questionId,
+      buzz: null,
+      excludedPlayerIds: [],
+      forcedPlayerId: null,
+      stakes: {},
+      finalAnswers: {},
+      oralFinalVerdicts: {},
+      duel: null,
+      appeals: [],
+      ...clearQuestionTimers(),
+      readingEndsAt: phase === 'reading' ? Date.now() + readingDuration(found.question, state.settings) : null,
+    });
+  }
+  if (command.type === 'duel') {
+    if (!state.features.duel || state.phase !== 'questionPreview' || command.actorId !== state.activePlayerId) return state;
+    if (state.usedDuels.includes(command.actorId) || command.opponentId === command.actorId) return state;
+    if (!state.players.some((player) => player.id === command.opponentId)) return state;
+    return changed(state, command.actionId, {
+      duel: { challengerId: command.actorId, opponentId: command.opponentId, stake: command.stake, attempts: 0 },
+      usedDuels: [...state.usedDuels, command.actorId],
+    });
+  }
+  if (command.type === 'placeStake') {
+    if (!['questionPreview', 'final'].includes(state.phase) || !Number.isFinite(command.stake)) return state;
+    const player = state.players.find((item) => item.id === command.actorId);
+    if (!player) return state;
+    if (state.phase === 'final' && !state.settings.allPlayersFinal && player.score <= 0) return state;
+    const maximum = player.score > 0 ? player.score : 100;
+    const stake = Math.max(1, Math.min(maximum, Math.round(command.stake)));
+    return changed(state, command.actionId, { stakes: { ...state.stakes, [player.id]: stake } });
+  }
+  if (command.type === 'passCat') {
+    const question = currentQuestion(state);
+    if (state.phase !== 'questionPreview' || question?.kind !== 'cat' || command.actorId !== state.activePlayerId) return state;
+    if (!state.players.some((player) => player.id === command.targetId) || command.targetId === command.actorId) return state;
+    return changed(state, command.actionId, { forcedPlayerId: command.targetId });
+  }
+  if (command.type === 'openBuzz') {
+    const question = currentQuestion(state);
+    if (!isHost || !['questionPreview', 'reading'].includes(state.phase) || !question) return state;
+    if (question.kind === 'normal' && state.phase === 'reading' && state.settings.falseStarts && Date.now() < (state.readingEndsAt ?? 0)) return state;
+    if (question.kind === 'cat') {
+      const playerId = state.forcedPlayerId ?? state.activePlayerId;
+      if (!state.players.some((player) => player.id === playerId)) return state;
+      return changed(state, command.actionId, { phase: 'answering', buzz: { playerId, receivedAt: Date.now() } });
+    }
+    if (question.kind === 'auction') {
+      const playerId = [...state.players].sort((a, b) => (state.stakes[b.id] ?? 0) - (state.stakes[a.id] ?? 0))[0]?.id ?? state.activePlayerId;
+      return changed(state, command.actionId, { phase: 'answering', buzz: { playerId, receivedAt: Date.now() } });
+    }
+    return changed(state, command.actionId, {
+      phase: 'buzzOpen',
+      ...openQuestionTimers(state.settings),
+    });
+  }
+  if (command.type === 'resolveBuzz') {
+    if (!isHost || state.phase !== 'buzzOpen' || state.settings.buzzMode !== 'randomEarly') return state;
+    if (Date.now() - (state.buzzStartedAt ?? 0) < 300 || state.earlyBuzzPlayerIds.length === 0) return state;
+    const playerId = state.earlyBuzzPlayerIds[Math.floor(Math.random() * state.earlyBuzzPlayerIds.length)];
+    if (!playerId) return state;
+    return changed(state, command.actionId, {
+      phase: 'answering',
+      buzz: { playerId, receivedAt: Date.now() },
+      ...clearQuestionTimers(),
+    });
+  }
+  if (command.type === 'appeal') {
+    if (isHost || !state.settings.appeals || state.phase !== 'answerReveal' || !state.players.some((player) => player.id === command.actorId)) return state;
+    return changed(state, command.actionId, {
+      appeals: [...state.appeals.filter((appeal) => appeal.playerId !== command.actorId), { playerId: command.actorId, choice: command.choice }],
+    });
+  }
+  if (command.type === 'finalVerdict') {
+    const player = state.players.find((item) => item.id === command.playerId);
+    if (!isHost || state.phase !== 'final' || !state.settings.oralGame || !player) return state;
+    if (!state.settings.allPlayersFinal && player.score <= 0) return state;
+    return changed(state, command.actionId, {
+      oralFinalVerdicts: { ...state.oralFinalVerdicts, [player.id]: command.correct },
+    });
+  }
+  if (command.type === 'verdict') {
+    if (!isHost || state.phase !== 'answering' || !state.buzz) return state;
+    return command.correct
+      ? resolveCorrect(state, command.actionId, state.buzz.playerId)
+      : resolveWrong(state, command.actionId, state.buzz.playerId);
+  }
+  if (command.type === 'reveal' || command.type === 'skip') {
+    if (!isHost) return state;
+    return reveal(state, command.actionId);
+  }
+  if (command.type === 'pause') {
+    if (!isHost || state.phase === 'paused' || state.phase === 'lobby' || state.phase === 'results') return state;
+    return changed(state, command.actionId, { phase: 'paused', pausedFrom: state.phase });
+  }
+  if (command.type === 'resume') {
+    if (!isHost || state.phase !== 'paused' || !state.pausedFrom) return state;
+    return changed(state, command.actionId, { phase: state.pausedFrom, pausedFrom: undefined });
+  }
+  if (command.type === 'adjustScore') {
+    if (!isHost || !Number.isInteger(command.delta)) return state;
+    const player = state.players.find((item) => item.id === command.playerId);
+    if (!player) return state;
+    return changed(state, command.actionId, { players: setScore(state.players, player.id, player.score + command.delta) });
+  }
+  if (command.type === 'undoVerdict') {
+    if (!isHost || !state.lastVerdict || !state.currentQuestionId) return state;
+    const previous = state.lastVerdict;
+    return changed(state, command.actionId, {
+      players: previous.players,
+      pack: previous.pack,
+      missions: previous.missions,
+      streaks: previous.streaks,
+      jackpot: previous.jackpot,
+      activePlayerId: previous.activePlayerId,
+      excludedPlayerIds: previous.excludedPlayerIds,
+      buzz: previous.buzz,
+      duel: previous.duel ?? null,
+      phase: 'answering',
+      lastVerdict: null,
+    });
+  }
+  if (command.type === 'submitWritten') {
+    const player = state.players.find((item) => item.id === command.actorId);
+    if (!['blitz', 'final'].includes(state.phase) || !player) return state;
+    if (state.phase === 'final' && (state.settings.oralGame || (!state.settings.allPlayersFinal && player.score <= 0))) return state;
+    if (command.receivedAt < 0 || command.value.length > 1000) return state;
+    if (command.type === 'submitWritten' && state.phase === 'blitz') {
+      if (!state.blitz || state.blitz.answers[command.actorId]) return state;
+      return changed(state, command.actionId, {
+        blitz: { ...state.blitz, answers: { ...state.blitz.answers, [command.actorId]: { value: command.value, receivedAt: command.receivedAt } } },
+      });
+    }
+    if (state.finalAnswers[command.actorId]) return state;
+    return changed(state, command.actionId, {
+      finalAnswers: { ...state.finalAnswers, [command.actorId]: { value: command.value, receivedAt: command.receivedAt } },
+    });
+  }
+  if (command.type === 'next') {
+    if (!isHost) return state;
+    if (state.phase === 'answerReveal') return advanceAfterReveal(state, command.actionId);
+    if (state.phase === 'blitz' && state.blitz) {
+      const scored = scoreCurrentBlitz(state);
+      const finished = scored.blitz && scored.blitz.index >= scored.blitz.questions.length;
+      if (finished) {
+        const withScores = { ...state, players: scored.players, blitz: scored.blitz };
+        return moveToFinalOrResults(withScores, command.actionId);
+      }
+      return changed(state, command.actionId, { players: scored.players, blitz: scored.blitz });
+    }
+    if (state.phase === 'final') return finishFinal(state, command.actionId);
+  }
+  return state;
+}
+
+export function selectPublicState(state: GameState, playerId: string): GameState {
+  const publicState = structuredClone(normalizeGameState(state));
+  publicState.canUndoVerdict = Boolean(publicState.lastVerdict && publicState.currentQuestionId);
+  publicState.submittedPlayerIds = {
+    blitz: Object.keys(publicState.blitz?.answers ?? {}),
+    final: Object.keys(publicState.finalAnswers),
+  };
+  publicState.answerCounts = {
+    blitz: publicState.submittedPlayerIds.blitz.length,
+    final: publicState.settings.oralGame
+      ? Object.keys(publicState.oralFinalVerdicts).length
+      : publicState.submittedPlayerIds.final.length,
+  };
+  publicState.pack.rounds = publicState.pack.rounds.map((round) => ({
+    ...round,
+    themes: round.themes.map((theme) => ({
+      ...theme,
+      questions: theme.questions.map((question) => {
+        const canReveal = question.played
+          || (question.id === publicState.currentQuestionId && ['answerReveal', 'results'].includes(publicState.phase))
+          || (question.id === publicState.currentQuestionId && playerId === publicState.hostId && publicState.settings.showHostAnswers);
+        return {
+          ...question,
+          answerText: canReveal ? question.answerText : '',
+          answerMedia: canReveal ? question.answerMedia : undefined,
+          acceptedAnswers: [],
+        };
+      }),
+    })),
+  }));
+  publicState.missions = publicState.missions[playerId] ? { [playerId]: publicState.missions[playerId]! } : {};
+  publicState.goldenQuestionId = publicState.currentQuestionId === publicState.goldenQuestionId
+    ? publicState.goldenQuestionId
+    : null;
+  if (publicState.blitz) {
+    publicState.blitz.questions = publicState.blitz.questions.map((question) => ({
+      ...question,
+      answerText: publicState.phase === 'results' ? question.answerText : '',
+      acceptedAnswers: [],
+    }));
+    publicState.blitz.answers = Object.fromEntries(Object.entries(publicState.blitz.answers)
+      .filter(([id]) => id === playerId));
+  }
+  publicState.finalAnswers = Object.fromEntries(Object.entries(publicState.finalAnswers)
+    .filter(([id]) => id === playerId));
+  publicState.lastVerdict = null;
+  return publicState;
+}

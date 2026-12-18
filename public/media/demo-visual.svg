@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" role="img" aria-labelledby="title desc">
+  <title id="title">Стилизованная телестудия</title>
+  <desc id="desc">Три светящихся игровых табло на сцене</desc>
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="20%" r="90%">
+      <stop offset="0" stop-color="#25204a"/>
+      <stop offset="1" stop-color="#080b16"/>
+    </radialGradient>
+    <linearGradient id="panel" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#17263d"/>
+      <stop offset="1" stop-color="#101426"/>
+    </linearGradient>
+  </defs>
+  <rect width="960" height="540" fill="url(#bg)"/>
+  <path d="M0 450 Q480 340 960 450 V540 H0Z" fill="#0d1222"/>
+  <g fill="none" stroke="#22d3ee" stroke-opacity=".16">
+    <path d="M80 0 300 440M880 0 660 440M480 0V420"/>
+    <ellipse cx="480" cy="455" rx="380" ry="62"/>
+  </g>
+  <g transform="translate(150 130)">
+    <rect width="190" height="220" rx="24" fill="url(#panel)" stroke="#8b5cf6" stroke-width="3"/>
+    <text x="95" y="128" text-anchor="middle" font-family="sans-serif" font-size="68" font-weight="700" fill="#f5f3ff">100</text>
+  </g>
+  <g transform="translate(385 90)">
+    <rect width="190" height="260" rx="24" fill="url(#panel)" stroke="#22d3ee" stroke-width="3"/>
+    <text x="95" y="150" text-anchor="middle" font-family="sans-serif" font-size="68" font-weight="700" fill="#ecfeff">300</text>
+  </g>
+  <g transform="translate(620 130)">
+    <rect width="190" height="220" rx="24" fill="url(#panel)" stroke="#fbbf24" stroke-width="3"/>
+    <text x="95" y="128" text-anchor="middle" font-family="sans-serif" font-size="68" font-weight="700" fill="#fffbeb">500</text>
+  </g>
+</svg>
