@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, Crown, Flame, Play, Plus, Radio, Robot, Share2, Sparkles, Swords, Target, TimerReset, UsersRound, Vault } from '../icons';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Check, Copy, Crown, FileUp, Flame, Play, Plus, Radio, Robot, Share2, Sparkles, Swords, Target, TimerReset, UsersRound, Vault } from '../icons';
 import type { GameState } from '../../shared/game';
-import type { FeatureSettings, RoomSettings } from '../../shared/types';
+import type { FeatureSettings, GamePack, RoomSettings } from '../../shared/types';
 import { Brand } from '../components/Brand';
 import { ConnectionBadge } from '../components/ConnectionBadge';
 import type { ConnectionStatus } from '../client/roomClient';
 import { FeatureToggle } from '../components/FeatureToggle';
 import { PlayerCard } from '../components/PlayerCard';
+import { PackPickerDialog } from '../components/PackPickerDialog';
 import { RoomSettingsPanel } from '../components/RoomSettingsPanel';
 import { inviteUrl } from '../lib/api';
 
@@ -40,14 +41,17 @@ interface LobbyPageProps {
   status?: ConnectionStatus;
   onFeatures: (features: FeatureSettings) => void;
   onSettings: (settings: RoomSettings) => void;
+  onPack: (pack: GamePack) => Promise<void>;
   onStart: () => void;
   onAddBot: () => void;
   onRemoveBot: (playerId: string) => void;
 }
 
-export function LobbyPage({ state, playerId, code, status = 'online', onFeatures, onSettings, onStart, onAddBot, onRemoveBot }: LobbyPageProps) {
+export function LobbyPage({ state, playerId, code, status = 'online', onFeatures, onSettings, onPack, onStart, onAddBot, onRemoveBot }: LobbyPageProps) {
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
+  const [packDialogOpen, setPackDialogOpen] = useState(false);
+  const closePackDialog = useCallback(() => setPackDialogOpen(false), []);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isHost = state.hostId === playerId;
   const canShare = 'share' in navigator;
@@ -94,7 +98,9 @@ export function LobbyPage({ state, playerId, code, status = 'online', onFeatures
         <Brand />
         <div className="topbar-actions">
           <ConnectionBadge status={status} />
-          <span className="pack-label"><span>ПАКЕТ ВОПРОСОВ</span><b>{state.pack.title}</b></span>
+          {isHost
+            ? <button type="button" className="pack-label pack-label-button" aria-label="Сменить пакет" onClick={() => setPackDialogOpen(true)}><span>ПАКЕТ ВОПРОСОВ · ИЗМЕНИТЬ</span><b>{state.pack.title}</b></button>
+            : <span className="pack-label"><span>ПАКЕТ ВОПРОСОВ</span><b>{state.pack.title}</b></span>}
         </div>
       </header>
 
@@ -148,6 +154,7 @@ export function LobbyPage({ state, playerId, code, status = 'online', onFeatures
               <div><strong>{questionCount}</strong><span>{plural(questionCount, 'вопрос', 'вопроса', 'вопросов')}</span></div>
               <div><strong>{enabledFeatures}</strong><span>{plural(enabledFeatures, 'механика', 'механики', 'механик')}</span></div>
             </div>
+            {isHost && <button type="button" className="change-pack-button" onClick={() => setPackDialogOpen(true)}><FileUp /><span><b>Выбрать другой пакет</b><small>{state.pack.title}</small></span></button>}
             {isHost
               ? <>
                   <button className="primary-button start-button" disabled={!canStart} onClick={onStart}><span className="start-button-icon"><Play fill="currentColor" /></span><span><b>Начать игру</b><small>{status !== 'online' ? 'Восстанавливаем соединение…' : hasEnoughPlayers ? `${state.players.length} ${plural(state.players.length, 'игрок', 'игрока', 'игроков')} готовы` : `Добавьте ещё ${2 - state.players.length}`}</small></span><Sparkles /></button>
@@ -185,6 +192,7 @@ export function LobbyPage({ state, playerId, code, status = 'online', onFeatures
           </>}
         </div>
       </main>
+      {isHost && packDialogOpen && <PackPickerDialog currentPack={state.pack} onSelect={onPack} onClose={closePackDialog} />}
     </div>
   );
 }

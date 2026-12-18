@@ -9,6 +9,7 @@ import { Brand } from '../components/Brand';
 import { LobbyPage } from './LobbyPage';
 import { GamePage } from './GamePage';
 import { apiUrl } from '../lib/api';
+import { uploadPackToRoom } from '../lib/roomPack';
 
 export function RoomPage() {
   const params = useParams();
@@ -46,7 +47,7 @@ export function RoomPage() {
 
   return <>
     {state.phase === 'lobby'
-      ? <LobbyPage state={state} playerId={session.playerId} code={code} status={status} onFeatures={(features) => send('features', features as unknown as Record<string, unknown>)} onSettings={(settings) => send('settings', settings as unknown as Record<string, unknown>)} onStart={() => send('start')} onAddBot={() => send('addBot')} onRemoveBot={(playerId) => send('removeBot', { playerId })} />
+      ? <LobbyPage state={state} playerId={session.playerId} code={code} status={status} onFeatures={(features) => send('features', features as unknown as Record<string, unknown>)} onSettings={(settings) => send('settings', settings as unknown as Record<string, unknown>)} onPack={(pack) => uploadPackToRoom(pack, session)} onStart={() => send('start')} onAddBot={() => send('addBot')} onRemoveBot={(playerId) => send('removeBot', { playerId })} />
       : <GamePage state={state} playerId={session.playerId} code={code} status={status} buzzState={buzzState} send={send} sendBuzz={sendBuzz} />}
     {notice && <div className="event-toast" role="alert">{notice}</div>}
   </>;

@@ -7,9 +7,10 @@ import { defaultFeatures, defaultRoomSettings } from '../../shared/types';
 import { Brand } from '../components/Brand';
 import { Reveal } from '../components/Reveal';
 import { TaglineReveal } from '../components/TaglineReveal';
+import { PackChoice } from '../components/PackChoice';
 import { saveSession } from '../client/session';
 import type { RoomSession } from '../client/roomClient';
-import { loadLocalPack } from '../lib/localPack';
+import { usePackLibrary } from '../client/usePackLibrary';
 import { uploadPackToRoom } from '../lib/roomPack';
 import { apiUrl } from '../lib/api';
 
@@ -30,6 +31,9 @@ export function HomePage() {
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [selectedPackId, setSelectedPackId] = useState<string | null>(null);
+  const { customPack, loading: packLoading, importing: packImporting, importError, importPack } = usePackLibrary();
+  const selectedPack = selectedPackId === demoPack.id || !customPack ? demoPack : customPack;
   const navigate = useNavigate();
 
   const submit = async (event: FormEvent) => {
@@ -40,7 +44,7 @@ export function HomePage() {
     setBusy(true);
     try {
       const roomCode = code.trim().toUpperCase();
-      const customPack = mode === 'create' ? await loadLocalPack() : null;
+      const packToUpload = mode === 'create' && selectedPack.id !== demoPack.id ? selectedPack : null;
       const response = await fetch(apiUrl(mode === 'create' ? '/api/rooms' : `/api/rooms/${roomCode}/join`), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -51,7 +55,7 @@ export function HomePage() {
       const data = await response.json() as RoomSession & { error?: string };
       if (!response.ok) throw new Error(data.error ?? 'Не удалось открыть комнату');
       saveSession(data);
-      if (customPack) await uploadPackToRoom(customPack, data);
+      if (packToUpload) await uploadPackToRoom(packToUpload, data);
       navigate(`/room/${data.code}`);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Проверьте соединение и повторите');
@@ -119,11 +123,21 @@ export function HomePage() {
           <section className="join-panel" id="create-game" aria-labelledby="join-title">
             <span className="panel-kicker caption-3">КОМНАТА ЗА МИНУТУ</span>
             <h2 className="heading-5" id="join-title">{mode === 'create' ? 'Создать игру' : 'Присоединиться'}</h2>
-            <p className="body-6">{mode === 'create' ? 'Демо пакет уже готов. Свои вопросы можно добавить в редакторе.' : 'Введите код, который прислал ведущий.'}</p>
+            <p className="body-6">{mode === 'create' ? 'Выберите готовый пакет или загрузите свой перед созданием комнаты.' : 'Введите код, который прислал ведущий.'}</p>
             <div className="mode-tabs" role="tablist" aria-label="Способ входа">
               <button role="tab" aria-selected={mode === 'create'} onClick={() => { setMode('create'); setError(''); }}>Я ведущий</button>
               <button role="tab" aria-selected={mode === 'join'} onClick={() => { setMode('join'); setError(''); }}>Я игрок</button>
             </div>
+            {mode === 'create' && <PackChoice
+              selectedId={selectedPack.id}
+              customPack={customPack}
+              loading={packLoading}
+              importing={packImporting}
+              disabled={busy}
+              error={importError}
+              onSelect={(pack) => setSelectedPackId(pack.id)}
+              onImport={(file) => void importPack(file).then((pack) => { if (pack) setSelectedPackId(pack.id); })}
+            />}
             <form onSubmit={submit}>
               <label htmlFor="player-name">Ваше имя</label>
               <input id="player-name" autoComplete="nickname" maxLength={24} placeholder="Как вас называют?" value={name} onChange={(event) => setName(event.target.value)} autoFocus />

@@ -27,9 +27,12 @@ describe('Фирменный знак и оформление интерфейс
     expect(shellRule?.[1]).toContain('display: flow-root');
     expect(garlandRule?.[1]).toContain('max-width: none');
     expect(panelRule).not.toBeNull();
-    expect(panelRule?.[1]).toContain('margin-top: max(180px, 15vw)');
-    expect(panelRule?.[1]).toContain('background: var(--ink-soft)');
+    expect(panelRule?.[1]).toContain('margin-top: calc(max(180px, 15vw) + 16px)');
+    expect(panelRule?.[1]).toContain('background: #24292b');
+    expect(panelRule?.[1]).toContain('border-color: #54717c');
+    expect(panelRule?.[1]).toContain('box-shadow: 0 12px 32px rgba(0, 0, 0, .36)');
     expect(panelRule?.[1]).toContain('backdrop-filter: none');
+    expect(css).toContain("[data-theme='winter'] .game-shell > .game-topbar { margin-top: calc(144px + 16px); }");
   });
 
   it('включает зимнее оформление и сохраняет выбор на устройстве', () => {

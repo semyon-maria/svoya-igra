@@ -2,11 +2,12 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
+import { demoPack } from '../shared/demoPack';
 import { LobbyPage } from '../src/pages/LobbyPage';
 import { makeLobby } from './fixtures/lobby';
 
 function props(overrides = {}) {
-  return { onFeatures: vi.fn(), onSettings: vi.fn(), onStart: vi.fn(), onAddBot: vi.fn(), onRemoveBot: vi.fn(), ...overrides };
+  return { onFeatures: vi.fn(), onSettings: vi.fn(), onPack: vi.fn().mockResolvedValue(undefined), onStart: vi.fn(), onAddBot: vi.fn(), onRemoveBot: vi.fn(), ...overrides };
 }
 
 describe('Лобби', () => {
@@ -93,5 +94,17 @@ describe('Лобби', () => {
     render(<MemoryRouter><LobbyPage state={makeLobby()} playerId="friend" code="TEST42" {...props()} /></MemoryRouter>);
     expect(screen.getByText(/Сигнал — кнопка или Пробел/)).toBeInTheDocument();
     expect(screen.getByText(/Ведущий выбирает вопросы и оценивает ответы/)).toBeInTheDocument();
+  });
+
+  it('позволяет ведущему сменить пакет до начала игры', async () => {
+    const onPack = vi.fn().mockResolvedValue(undefined);
+    const state = { ...makeLobby(), pack: { ...demoPack, id: 'current-custom', title: 'Текущий свой пакет' } };
+    render(<MemoryRouter><LobbyPage state={state} playerId="host" code="TEST42" {...props({ onPack })} /></MemoryRouter>);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Сменить пакет' }));
+    const dialog = screen.getByRole('dialog', { name: 'Выбор пакета вопросов' });
+    await userEvent.click(within(dialog).getByRole('radio', { name: demoPack.title }));
+
+    expect(onPack).toHaveBeenCalledWith(demoPack);
   });
 });
