@@ -29,6 +29,7 @@ export {
   Plus,
   PlusCircle as CirclePlus,
   ShieldCheck,
+  ShareNetwork as Share2,
   Snowflake,
   Sparkle as Sparkles,
   Sword as Swords,

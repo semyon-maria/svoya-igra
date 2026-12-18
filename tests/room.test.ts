@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { exports as workerExports } from 'cloudflare:workers';
+import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { demoPack } from '../shared/demoPack';
 import { defaultFeatures, defaultRoomSettings } from '../shared/types';
 import { trialPack } from '../shared/trialPack';
@@ -159,10 +160,102 @@ describe('комната', () => {
     expect(other.headers.get('Access-Control-Allow-Origin')).toBeNull();
   });
 
+  it('поддерживает резервный HTTPS-канал для снимков и команд', async () => {
+    const created = await (await request('/api/rooms', { name: 'Ведущий', pack: demoPack, features: defaultFeatures })).json() as RoomResponse;
+    const stateResponse = await workerExports.default.fetch(`https://local/api/rooms/${created.code}/state`, {
+      headers: { 'x-session-token': created.token },
+    });
+    expect(stateResponse.status).toBe(200);
+    expect(stateResponse.headers.get('cache-control')).toBe('no-store');
+    expect(await stateResponse.json()).toEqual({ revision: 0, state: created.state });
+
+    const commandResponse = await workerExports.default.fetch(`https://local/api/rooms/${created.code}/command`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-session-token': created.token },
+      body: JSON.stringify({
+        roomId: created.roomId,
+        sessionToken: created.token,
+        actionId: 'http-add-bot',
+        expectedRevision: 0,
+        type: 'addBot',
+      }),
+    });
+    expect(commandResponse.status).toBe(200);
+    const command = await commandResponse.json() as { ok: boolean; state: { players: Array<{ isBot?: boolean }> } };
+    expect(command.ok).toBe(true);
+    expect(command.state.players).toHaveLength(1);
+    expect(command.state.players[0]?.isBot).toBe(true);
+  });
+
   it('не пускает чужой токен и возвращает понятную ошибку', async () => {
     const response = await request('/api/rooms/NOPE99/join', { token: 'invalid-token-123456' });
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual({ error: 'Комната не найдена' });
+  });
+
+  it('безопасно принимает повтор HTTP-команды с тем же actionId', async () => {
+    const created = await (await request('/api/rooms', { name: 'Ведущий', pack: demoPack, features: defaultFeatures })).json() as RoomResponse;
+    const joined = await (await request(`/api/rooms/${created.code}/join`, { name: 'Игрок' })).json() as RoomResponse;
+    const command = {
+      roomId: created.roomId,
+      sessionToken: created.token,
+      actionId: 'score-only-once',
+      expectedRevision: 1,
+      type: 'adjustScore',
+      payload: { playerId: joined.playerId, delta: 100 },
+    };
+    const sendCommand = () => workerExports.default.fetch(`https://local/api/rooms/${created.code}/command`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-session-token': created.token },
+      body: JSON.stringify(command),
+    });
+
+    expect((await sendCommand()).status).toBe(200);
+    expect((await sendCommand()).status).toBe(200);
+    const restored = await (await request(`/api/rooms/${created.code}/join`, { token: created.token })).json() as RoomResponse & { state: { players: Array<{ score: number }> } };
+    expect(restored.state.players[0]?.score).toBe(100);
+  });
+
+  it('сохраняет ведущего при HTTPS heartbeat и передаёт роль после остановки heartbeat', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const created = await (await request('/api/rooms', { name: 'Ведущий', pack: demoPack, features: defaultFeatures })).json() as RoomResponse;
+      const friend = await (await request(`/api/rooms/${created.code}/join`, { name: 'Игрок' })).json() as RoomResponse;
+      await request(`/api/rooms/${created.code}/join`, { name: 'Второй игрок' });
+      const openSocket = async (token: string) => {
+        const response = await workerExports.default.fetch(`https://local/api/rooms/${created.code}/ws?token=${token}`, { headers: { Upgrade: 'websocket' } });
+        const socket = response.webSocket!;
+        socket.accept();
+        return socket;
+      };
+      const host = await openSocket(created.token);
+      const guest = await openSocket(friend.token);
+      host.send(JSON.stringify({ roomId: created.roomId, sessionToken: created.token, actionId: 'start-http-host', expectedRevision: 2, type: 'start' }));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      host.close();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const stub = workerExports.GameRoom.get(workerExports.GameRoom.idFromName(created.code));
+
+      vi.setSystemTime(Date.now() + 20_000);
+      const heartbeat = await workerExports.default.fetch(`https://local/api/rooms/${created.code}/state`, { headers: { 'x-session-token': created.token } });
+      expect(heartbeat.status).toBe(200);
+      expect(await runDurableObjectAlarm(stub), 'первый alarm существует').toBe(true);
+      const persistedLastSeen = await runInDurableObject(stub, async (_instance, state) => {
+        const stored = await state.storage.get<{ sessions: Record<string, { lastSeen: number }> }>('room');
+        return stored?.sessions[created.token]?.lastSeen;
+      });
+      expect(persistedLastSeen, 'heartbeat сохранён для восстановления после перезапуска DO').toBe(Date.now());
+      let restored = await (await request(`/api/rooms/${created.code}/join`, { token: created.token })).json() as RoomResponse & { state: { hostId: string } };
+      expect(restored.state.hostId, 'после активного HTTPS heartbeat').toBe(created.playerId);
+
+      vi.setSystemTime(Date.now() + 20_000);
+      expect(await runDurableObjectAlarm(stub), 'второй alarm существует').toBe(true);
+      restored = await (await request(`/api/rooms/${created.code}/join`, { token: created.token })).json() as RoomResponse & { state: { hostId: string } };
+      expect(restored.state.hostId, 'после прекращения HTTPS heartbeat').toBe(friend.playerId);
+      guest.close();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

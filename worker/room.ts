@@ -7,6 +7,8 @@ import { validatePack } from '../shared/pack';
 import { parseClientCommand, parseFeatures, parseJoin, parseRoomSettings, type ClientCommand, type ServerEvent } from '../shared/protocol';
 import { defaultRoomSettings, type FeatureSettings, type GamePack, type MediaKind, type Question, type RoomSettings } from '../shared/types';
 
+const PRESENCE_LEASE_MS = 16_000;
+
 interface Session {
   token: string;
   playerId: string;
@@ -14,6 +16,8 @@ interface Session {
   joinedAt: number;
   connected: boolean;
   disconnectedAt: number | null;
+  lastSeen: number;
+  lastHttpAt: number | null;
 }
 
 interface RoomRecord {
@@ -25,6 +29,7 @@ interface RoomRecord {
   sessions: Record<string, Session>;
   createdAt: number;
   updatedAt: number;
+  processedCommandIds: string[];
 }
 
 interface SocketAttachment {
@@ -32,7 +37,7 @@ interface SocketAttachment {
 }
 
 function json(value: unknown, status = 200): Response {
-  return Response.json(value, { status });
+  return Response.json(value, { status, headers: { 'cache-control': 'no-store' } });
 }
 
 function error(message: string, status: number): Response {
@@ -41,6 +46,7 @@ function error(message: string, status: number): Response {
 
 export class GameRoom extends DurableObject {
   private room: RoomRecord | null = null;
+  private lastHeartbeatSaveAt = 0;
   private readonly loaded: Promise<void>;
 
   constructor(ctx: DurableObjectState, env: Record<string, unknown>) {
@@ -49,6 +55,11 @@ export class GameRoom extends DurableObject {
       this.room = await ctx.storage.kv.get<RoomRecord>('room') ?? null;
       if (this.room) {
         this.room.game = normalizeGameState(this.room.game);
+        this.room.processedCommandIds ??= [];
+        for (const session of Object.values(this.room.sessions)) {
+          session.lastSeen ??= session.disconnectedAt ?? session.joinedAt;
+          session.lastHttpAt ??= null;
+        }
         this.room.game.players = this.room.game.players.filter((player) => player.id !== this.room?.game.hostId);
       }
     });
@@ -62,6 +73,8 @@ export class GameRoom extends DurableObject {
     if (request.method === 'POST' && url.pathname === '/pack') return this.updatePack(request);
     if (request.method === 'POST' && url.pathname === '/media') return this.uploadMedia(request);
     if (request.method === 'GET' && url.pathname.startsWith('/media/')) return this.getMedia(url.pathname.slice(7));
+    if (request.method === 'GET' && url.pathname === '/state') return this.getState(request);
+    if (request.method === 'POST' && url.pathname === '/command') return this.commandOverHttp(request);
     if (url.pathname === '/ws') return this.connectWebSocket(request);
     return error('Маршрут не найден', 404);
   }
@@ -72,7 +85,7 @@ export class GameRoom extends DurableObject {
     const now = Date.now();
     const playerId = crypto.randomUUID();
     const token = `${crypto.randomUUID()}${crypto.randomUUID()}`;
-    const session: Session = { token, playerId, name: body.name, joinedAt: now, connected: false, disconnectedAt: null };
+    const session: Session = { token, playerId, name: body.name, joinedAt: now, connected: false, disconnectedAt: null, lastSeen: now, lastHttpAt: null };
     const game = createGame(body.pack, [], body.features, now, playerId, body.settings ?? defaultRoomSettings);
     this.room = {
       code: body.code,
@@ -83,6 +96,7 @@ export class GameRoom extends DurableObject {
       sessions: { [token]: session },
       createdAt: now,
       updatedAt: now,
+      processedCommandIds: [],
     };
     for (let index = 0; index < (body.bots ?? 0); index += 1) this.addBot();
     await this.save();
@@ -109,7 +123,7 @@ export class GameRoom extends DurableObject {
     const now = Date.now();
     const playerId = crypto.randomUUID();
     const token = `${crypto.randomUUID()}${crypto.randomUUID()}`;
-    const session: Session = { token, playerId, name: body.name, joinedAt: now, connected: false, disconnectedAt: null };
+    const session: Session = { token, playerId, name: body.name, joinedAt: now, connected: false, disconnectedAt: null, lastSeen: now, lastHttpAt: null };
     this.room.sessions[token] = session;
     this.room.game.players.push({ id: playerId, name: body.name, score: 0, connected: false });
     this.room.game.streaks[playerId] = 0;
@@ -209,12 +223,17 @@ export class GameRoom extends DurableObject {
     const server = pair[1];
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({ token } satisfies SocketAttachment);
+    const player = this.room.game.players.find((item) => item.id === session.playerId);
+    const presenceChanged = Boolean(player && (!session.connected || !player.connected));
     session.connected = true;
     session.disconnectedAt = null;
-    const player = this.room.game.players.find((item) => item.id === session.playerId);
+    session.lastSeen = Date.now();
+    session.lastHttpAt = null;
     if (player) player.connected = true;
+    if (presenceChanged) this.room.game.revision += 1;
     this.sendSnapshot(server, session);
     this.broadcastEvent('playerConnected', { playerId: session.playerId });
+    if (presenceChanged) this.broadcastSnapshots();
     this.ctx.waitUntil(this.save());
     return new Response(null, { status: 101, webSocket: client } as ResponseInit & { webSocket: WebSocket });
   }
@@ -228,23 +247,84 @@ export class GameRoom extends DurableObject {
       this.send(socket, { type: 'error', code: 'unauthorized', message: 'Сессия недействительна' });
       return;
     }
+    session.lastSeen = Date.now();
+    await this.handleCommand(rawMessage, session, (event) => this.send(socket, event));
+  }
+
+  private async getState(request: Request): Promise<Response> {
+    if (!this.room) return error('Комната не найдена', 404);
+    const session = this.room.sessions[request.headers.get('x-session-token') ?? ''];
+    if (!session) return error('Недействительная сессия', 401);
+    await this.touchHttpSession(session);
+    return json({ revision: this.room.game.revision, state: selectPublicState(this.room.game, session.playerId) });
+  }
+
+  private async commandOverHttp(request: Request): Promise<Response> {
+    if (!this.room) return error('Комната не найдена', 404);
+    const session = this.room.sessions[request.headers.get('x-session-token') ?? ''];
+    if (!session) return error('Недействительная сессия', 401);
+    await this.touchHttpSession(session);
+    const replies: ServerEvent[] = [];
+    await this.handleCommand(await request.text(), session, (event) => replies.push(event));
+    const failure = replies.find((event) => event.type === 'error');
+    if (failure) return json({ error: failure.message }, 400);
+    return json({ ok: true, revision: this.room.game.revision, state: selectPublicState(this.room.game, session.playerId) });
+  }
+
+  private async touchHttpSession(session: Session): Promise<void> {
+    if (!this.room) return;
+    const now = Date.now();
+    const player = this.room.game.players.find((item) => item.id === session.playerId);
+    const presenceChanged = Boolean(player && (!session.connected || !player.connected));
+    session.connected = true;
+    session.disconnectedAt = null;
+    session.lastSeen = now;
+    session.lastHttpAt = now;
+    if (player) player.connected = true;
+    if (presenceChanged) {
+      this.room.game.revision += 1;
+      this.broadcastEvent('playerConnected', { playerId: session.playerId });
+      this.broadcastSnapshots();
+    }
+    if (presenceChanged || now - this.lastHeartbeatSaveAt >= 5_000) {
+      this.lastHeartbeatSaveAt = now;
+      this.ctx.waitUntil(this.save());
+    }
+    const existingAlarm = await this.ctx.storage.getAlarm();
+    if (existingAlarm === null || existingAlarm > now + PRESENCE_LEASE_MS) {
+      await this.ctx.storage.setAlarm(now + PRESENCE_LEASE_MS);
+    }
+  }
+
+  private rememberCommand(actionId: string): void {
+    if (!this.room) return;
+    this.room.processedCommandIds = [...this.room.processedCommandIds, actionId].slice(-200);
+  }
+
+  private async handleCommand(rawMessage: string, session: Session, reply: (event: ServerEvent) => void): Promise<void> {
+    if (!this.room) return;
     try {
       const command = parseClientCommand(JSON.parse(rawMessage));
       if (command.sessionToken !== session.token || command.roomId !== this.room.roomId) {
-        this.send(socket, { type: 'error', actionId: command.actionId, code: 'forbidden', message: 'Команда не принадлежит этой сессии' });
+        reply({ type: 'error', actionId: command.actionId, code: 'forbidden', message: 'Команда не принадлежит этой сессии' });
         return;
       }
       if (command.type === 'ping') {
-        this.send(socket, { type: 'pong', sentAt: Number(command.payload?.sentAt ?? Date.now()) });
+        reply({ type: 'pong', sentAt: Number(command.payload?.sentAt ?? Date.now()) });
+        return;
+      }
+      if (this.room.processedCommandIds.includes(command.actionId)) {
+        reply({ type: 'snapshot', revision: this.room.game.revision, state: selectPublicState(this.room.game, session.playerId) });
         return;
       }
       if (command.type === 'features') {
         if (session.playerId !== this.room.game.hostId || this.room.game.phase !== 'lobby') {
-          this.send(socket, { type: 'error', actionId: command.actionId, code: 'forbidden', message: 'Настройки доступны ведущему до старта' });
+          reply({ type: 'error', actionId: command.actionId, code: 'forbidden', message: 'Настройки доступны ведущему до старта' });
           return;
         }
         const features = parseFeatures(command.payload);
         this.resetLobby(this.room.pack, features);
+        this.rememberCommand(command.actionId);
         this.broadcastEvent('featuresChanged', features as unknown as Record<string, unknown>);
         this.broadcastSnapshots();
         this.ctx.waitUntil(this.save());
@@ -252,11 +332,12 @@ export class GameRoom extends DurableObject {
       }
       if (command.type === 'settings') {
         if (session.playerId !== this.room.game.hostId || this.room.game.phase !== 'lobby') {
-          this.send(socket, { type: 'error', actionId: command.actionId, code: 'forbidden', message: 'Настройки доступны ведущему до старта' });
+          reply({ type: 'error', actionId: command.actionId, code: 'forbidden', message: 'Настройки доступны ведущему до старта' });
           return;
         }
         const settings = parseRoomSettings(command.payload);
         this.resetLobby(this.room.pack, this.room.features, settings);
+        this.rememberCommand(command.actionId);
         this.broadcastEvent('settingsChanged', settings as unknown as Record<string, unknown>);
         this.broadcastSnapshots();
         this.ctx.waitUntil(this.save());
@@ -264,16 +345,17 @@ export class GameRoom extends DurableObject {
       }
       if (command.type === 'addBot' || command.type === 'removeBot') {
         if (session.playerId !== this.room.game.hostId || this.room.game.phase !== 'lobby') {
-          this.send(socket, { type: 'error', actionId: command.actionId, code: 'forbidden', message: 'Управлять ботами может ведущий до старта' });
+          reply({ type: 'error', actionId: command.actionId, code: 'forbidden', message: 'Управлять ботами может ведущий до старта' });
           return;
         }
         const changed = command.type === 'addBot'
           ? Boolean(this.addBot())
           : this.removeBot(typeof command.payload?.playerId === 'string' ? command.payload.playerId : '');
         if (!changed) {
-          this.send(socket, { type: 'error', actionId: command.actionId, code: 'rejected', message: command.type === 'addBot' ? 'В комнате нет свободного места' : 'Бот не найден' });
+          reply({ type: 'error', actionId: command.actionId, code: 'rejected', message: command.type === 'addBot' ? 'В комнате нет свободного места' : 'Бот не найден' });
           return;
         }
+        this.rememberCommand(command.actionId);
         this.broadcastEvent(command.type, { playerId: command.payload?.playerId });
         this.broadcastSnapshots();
         this.ctx.waitUntil(this.save());
@@ -285,14 +367,14 @@ export class GameRoom extends DurableObject {
         ? this.toBotCommand(command, session.playerId)
         : this.toGameCommand(command, session.playerId);
       if (!gameCommand) {
-        this.send(socket, { type: 'error', actionId: command.actionId, code: 'invalid', message: 'Некорректные параметры команды бота' });
+        reply({ type: 'error', actionId: command.actionId, code: 'invalid', message: 'Некорректные параметры команды бота' });
         return;
       }
       const previous = this.room.game;
       let next = applyCommand(previous, gameCommand);
       if (next === previous) {
         if (command.type !== 'bot') {
-          this.send(socket, { type: 'error', actionId: command.actionId, code: 'rejected', message: 'Действие сейчас недоступно' });
+          reply({ type: 'error', actionId: command.actionId, code: 'rejected', message: 'Действие сейчас недоступно' });
         }
         return;
       }
@@ -302,6 +384,7 @@ export class GameRoom extends DurableObject {
         if (question && bot) next = { ...next, buzz: { ...next.buzz, answer: chooseBotAnswer(question, bot.botSkill ?? 0.65) } };
       }
       this.room.game = next;
+      this.rememberCommand(command.actionId);
       this.room.updatedAt = Date.now();
       const lockedBuzz = next.buzz && (command.type === 'buzz' || command.type === 'resolveBuzz' || (command.type === 'bot' && command.payload?.action === 'buzz'));
       this.broadcastEvent(lockedBuzz ? 'buzzLocked' : command.type, {
@@ -311,7 +394,7 @@ export class GameRoom extends DurableObject {
       this.broadcastSnapshots();
       this.ctx.waitUntil(this.save());
     } catch {
-      this.send(socket, { type: 'error', code: 'invalid', message: 'Не удалось прочитать команду' });
+      reply({ type: 'error', code: 'invalid', message: 'Не удалось прочитать команду' });
     }
   }
 
@@ -320,15 +403,27 @@ export class GameRoom extends DurableObject {
     const attachment = socket.deserializeAttachment() as SocketAttachment | null;
     const session = attachment ? this.room.sessions[attachment.token] : undefined;
     if (!session) return;
-    session.connected = false;
-    session.disconnectedAt = Date.now();
-    const player = this.room.game.players.find((item) => item.id === session.playerId);
-    if (player) player.connected = false;
-    this.broadcastEvent('playerDisconnected', { playerId: session.playerId });
-    this.broadcastSnapshots();
-    if (session.playerId === this.room.game.hostId) {
-      this.ctx.waitUntil(this.ctx.storage.setAlarm(Date.now() + 15_000));
+    const now = Date.now();
+    if (session.lastHttpAt && now - session.lastHttpAt < PRESENCE_LEASE_MS) {
+      session.connected = true;
+      session.disconnectedAt = null;
+      session.lastSeen = session.lastHttpAt;
+      this.ctx.waitUntil(this.ctx.storage.setAlarm(session.lastHttpAt + PRESENCE_LEASE_MS));
+      this.ctx.waitUntil(this.save());
+      return;
     }
+    const player = this.room.game.players.find((item) => item.id === session.playerId);
+    const presenceChanged = session.connected || Boolean(player?.connected);
+    session.connected = false;
+    session.disconnectedAt = now;
+    session.lastSeen = now;
+    if (player) player.connected = false;
+    if (presenceChanged) {
+      if (player) this.room.game.revision += 1;
+      this.broadcastEvent('playerDisconnected', { playerId: session.playerId });
+      this.broadcastSnapshots();
+    }
+    this.ctx.waitUntil(this.ctx.storage.setAlarm(now + PRESENCE_LEASE_MS));
     this.ctx.waitUntil(this.save());
   }
 
@@ -338,22 +433,56 @@ export class GameRoom extends DurableObject {
 
   async alarm(): Promise<void> {
     await this.loaded;
-    if (!this.room || this.room.game.phase === 'lobby' || this.room.game.phase === 'results') return;
+    if (!this.room) return;
+    const now = Date.now();
+    const activeTokens = new Set(this.ctx.getWebSockets().map((socket) => {
+      const attachment = socket.deserializeAttachment() as SocketAttachment | null;
+      return attachment?.token ?? '';
+    }));
+    let nextAlarm: number | null = null;
+    let presenceChanged = false;
+    for (const session of Object.values(this.room.sessions)) {
+      if (activeTokens.has(session.token)) continue;
+      const expiresAt = session.lastSeen + PRESENCE_LEASE_MS;
+      if (now < expiresAt) {
+        nextAlarm = nextAlarm === null ? expiresAt : Math.min(nextAlarm, expiresAt);
+        continue;
+      }
+      const player = this.room.game.players.find((item) => item.id === session.playerId);
+      if (session.connected || player?.connected) {
+        session.connected = false;
+        session.disconnectedAt = session.lastSeen;
+        if (player) {
+          player.connected = false;
+          presenceChanged = true;
+        }
+      }
+    }
+    if (presenceChanged) this.room.game.revision += 1;
+
+    const isActive = (session: Session) => activeTokens.has(session.token) || now - session.lastSeen < PRESENCE_LEASE_MS;
     const host = Object.values(this.room.sessions).find((session) => session.playerId === this.room?.game.hostId);
-    if (!host || host.connected || !host.disconnectedAt || Date.now() - host.disconnectedAt < 15_000) return;
-    const successor = Object.values(this.room.sessions)
-      .filter((session) => session.connected && session.playerId !== host.playerId)
-      .sort((a, b) => a.joinedAt - b.joinedAt)[0];
-    if (!successor) return;
-    this.room.game.hostId = successor.playerId;
-    this.room.game.players = this.room.game.players.filter((player) => player.id !== successor.playerId);
-    delete this.room.game.streaks[successor.playerId];
-    delete this.room.game.missions[successor.playerId];
-    if (this.room.game.activePlayerId === successor.playerId) this.room.game.activePlayerId = this.room.game.players[0]?.id ?? successor.playerId;
-    this.room.game.revision += 1;
-    this.broadcastEvent('hostChanged', { playerId: successor.playerId, name: successor.name });
-    this.broadcastSnapshots();
-    await this.save();
+    let hostChanged = false;
+    if (host && !isActive(host) && this.room.game.phase !== 'lobby' && this.room.game.phase !== 'results') {
+      const successor = Object.values(this.room.sessions)
+        .filter((session) => session.connected && isActive(session) && session.playerId !== host.playerId)
+        .sort((a, b) => a.joinedAt - b.joinedAt)[0];
+      if (successor) {
+        this.room.game.hostId = successor.playerId;
+        this.room.game.players = this.room.game.players.filter((player) => player.id !== successor.playerId);
+        delete this.room.game.streaks[successor.playerId];
+        delete this.room.game.missions[successor.playerId];
+        if (this.room.game.activePlayerId === successor.playerId) this.room.game.activePlayerId = this.room.game.players[0]?.id ?? successor.playerId;
+        this.room.game.revision += 1;
+        this.broadcastEvent('hostChanged', { playerId: successor.playerId, name: successor.name });
+        hostChanged = true;
+      }
+    }
+    if (presenceChanged || hostChanged) {
+      this.broadcastSnapshots();
+      await this.save();
+    }
+    if (nextAlarm !== null) await this.ctx.storage.setAlarm(nextAlarm);
   }
 
   private currentQuestion(state: GameState): Question | null {

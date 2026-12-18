@@ -104,6 +104,12 @@ async function routeRequest(request: Request, ctx: WorkerContext): Promise<Respo
   if (action === 'ws' && request.method === 'GET') {
     return stub.fetch(new Request(`https://room/ws${url.search}`, request));
   }
+  if (action === 'state' && request.method === 'GET') {
+    return stub.fetch(new Request(`https://room/state${url.search}`, request));
+  }
+  if (action === 'command' && request.method === 'POST') {
+    return stub.fetch(new Request('https://room/command', request));
+  }
   if (action === 'pack' && request.method === 'POST') {
     return stub.fetch(new Request('https://room/pack', request));
   }

@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Check, Copy, Crown, Flame, Play, Plus, Robot, Swords, Target, TimerReset, UsersRound, Vault } from '../icons';
+import { useEffect, useRef, useState } from 'react';
+import { Check, Copy, Crown, Flame, Play, Plus, Radio, Robot, Share2, Sparkles, Swords, Target, TimerReset, UsersRound, Vault } from '../icons';
 import type { GameState } from '../../shared/game';
 import type { FeatureSettings, RoomSettings } from '../../shared/types';
 import { Brand } from '../components/Brand';
@@ -18,6 +18,21 @@ const features = [
   { id: 'jackpot', title: 'Общий джекпот', description: 'Штрафы накапливаются в особом вопросе.', detail: 'забирает победитель', icon: Vault },
 ] as const;
 
+const featurePresets: Array<{ id: string; label: string; values: FeatureSettings }> = [
+  { id: 'classic', label: 'Классика', values: { streak: false, duel: false, blitz: false, missions: false, jackpot: false } },
+  { id: 'dynamic', label: 'Динамика', values: { streak: true, duel: false, blitz: true, missions: true, jackpot: false } },
+  { id: 'all', label: 'Все механики', values: { streak: true, duel: true, blitz: true, missions: true, jackpot: true } },
+];
+
+function plural(value: number, one: string, few: string, many: string): string {
+  const mod100 = value % 100;
+  const mod10 = value % 10;
+  if (mod100 >= 11 && mod100 <= 19) return many;
+  if (mod10 === 1) return one;
+  if (mod10 >= 2 && mod10 <= 4) return few;
+  return many;
+}
+
 interface LobbyPageProps {
   state: GameState;
   playerId: string;
@@ -32,65 +47,142 @@ interface LobbyPageProps {
 
 export function LobbyPage({ state, playerId, code, status = 'online', onFeatures, onSettings, onStart, onAddBot, onRemoveBot }: LobbyPageProps) {
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isHost = state.hostId === playerId;
+  const canShare = 'share' in navigator;
+  const hasEnoughPlayers = state.players.length >= 2;
+  const canStart = hasEnoughPlayers && status === 'online';
+  const enabledFeatures = Object.values(state.features).filter(Boolean).length;
+  const questionCount = state.pack.rounds.reduce((sum, round) => sum + round.themes.reduce((count, theme) => count + theme.questions.length, 0), 0);
+  const emptySlots = Math.max(0, 2 - state.players.length);
+
+  useEffect(() => () => {
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+  }, []);
+
   const copyInvite = async () => {
-    await navigator.clipboard.writeText(inviteUrl(code));
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1800);
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+    try {
+      await navigator.clipboard.writeText(inviteUrl(code));
+      setCopied(true);
+      setCopyFailed(false);
+      copyTimer.current = setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopied(false);
+      setCopyFailed(true);
+    }
+  };
+
+  const shareInvite = async () => {
+    if (!canShare) {
+      await copyInvite();
+      return;
+    }
+    try {
+      await navigator.share({ title: 'Своя игра', text: `Присоединяйся к комнате ${code}`, url: inviteUrl(code) });
+      setCopyFailed(false);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      await copyInvite();
+    }
   };
 
   return (
     <div className="app-shell lobby-shell">
-      <header className="topbar">
+      <header className="topbar lobby-topbar">
         <Brand />
         <div className="topbar-actions">
           <ConnectionBadge status={status} />
-          <span className="pack-label">ПАКЕТ <b>{state.pack.title}</b></span>
+          <span className="pack-label"><span>ПАКЕТ ВОПРОСОВ</span><b>{state.pack.title}</b></span>
         </div>
       </header>
+
       <main className="lobby-layout">
-        <section className="lobby-intro">
-          <div className="eyebrow"><span className="live-dot" /> КОМНАТА ОТКРЫТА</div>
-          <h1>Соберите<br /><em>свою команду.</em></h1>
-          <p>Позовите друзей или добавьте ботов. Когда все будут здесь, ведущий запустит игру.</p>
-          <button className="invite-code" onClick={copyInvite} aria-label="Скопировать ссылку-приглашение">
-            <span><small>КОД КОМНАТЫ</small><strong>{code}</strong></span>
-            <span className="copy-icon">{copied ? <Check /> : <Copy />}</span>
-          </button>
-          <div className="copy-hint" aria-live="polite">{copied ? 'Ссылка скопирована' : 'Нажмите, чтобы скопировать ссылку'}</div>
-          <div className="lobby-host-card"><Crown /><span><small>ВЕДУЩИЙ</small><b>{isHost ? 'Вы управляете игрой' : 'Ведущий управляет игрой'}</b></span><em>не отвечает</em></div>
-          <div className="lobby-primary-actions">
-            {isHost
-              ? <button className="primary-button start-button" disabled={state.players.length < 2} onClick={onStart}><Play fill="currentColor" /> Начать игру <span>{state.players.length < 2 ? 'Нужен ещё 1 игрок' : `${state.players.length} игрока`}</span></button>
-              : <div className="waiting-host"><span className="waiting-pulse" /> Ждём, когда ведущий начнёт игру</div>}
-            {isHost && <button className="bot-add-button" disabled={state.players.length >= 8} onClick={onAddBot}><Plus /><Robot /> Добавить бота</button>}
+        <section className="lobby-intro" aria-labelledby="lobby-title">
+          <div className="lobby-hero-copy">
+            <div className="eyebrow"><span className="live-dot" /> ЛОББИ ОТКРЫТО <span className="eyebrow-divider" /><span className="eyebrow-extra">МОЖНО ПРИСОЕДИНЯТЬСЯ</span></div>
+            <h1 id="lobby-title">Соберите команду.<br /><em>Вопросы ждут.</em></h1>
+            <p>Отправьте приглашение друзьям или соберите компанию из ботов. Здесь видно всех, кто уже готов к игре.</p>
           </div>
-          <div className="lobby-players-heading">
-            <span><UsersRound /> Игроки</span><b>{state.players.length} / 8</b>
-          </div>
-          <div className="players-grid">
-            {state.players.map((player, index) => <PlayerCard key={player.id} player={player} isHost={false} index={index} onRemove={isHost && player.isBot ? () => onRemoveBot(player.id) : undefined} />)}
-            {state.players.length < 2 && <div className="empty-player"><span>+</span> Здесь появится друг</div>}
-          </div>
-        </section>
-        <div className="lobby-settings-column">
-        <section className="rules-panel" aria-labelledby="rules-title">
-          <div className="section-number">01 — ПЕРЕД НАЧАЛОМ</div>
-          <div className="rules-title-row">
-            <div><h2 id="rules-title">Правила игры</h2><p>Добавьте азарта. Или оставьте классику.</p></div>
-            <span className="rules-count">{Object.values(state.features).filter(Boolean).length} / 5</span>
-          </div>
-          {isHost ? <div className="feature-list">
-            {features.map((feature) => <FeatureToggle key={feature.id} {...feature} checked={state.features[feature.id]} onChange={(checked) => onFeatures({ ...state.features, [feature.id]: checked })} />)}
-          </div> : <>
-            <p className="host-settings-note">Настройки задаёт ведущий. Вы видите выбранные правила.</p>
-            <div className="feature-list readonly">
-              {features.map((feature) => <div className={`feature-toggle ${state.features[feature.id] ? 'is-enabled' : ''}`} key={feature.id}><span className="feature-icon"><feature.icon /></span><div className="feature-copy"><strong>{feature.title}</strong><p>{feature.description}</p><span>{state.features[feature.id] ? 'Включено' : 'Выключено'}</span></div></div>)}
+
+          <section className="invite-panel" aria-labelledby="invite-title">
+            <div className="invite-panel-heading">
+              <span className="invite-panel-icon"><UsersRound /></span>
+              <div><h2 id="invite-title">Позовите своих</h2><p>Ссылка сразу откроет вход в эту комнату.</p></div>
+              <span className="invite-step">ШАГ 1</span>
             </div>
-          </>}
-          <p className="settings-footnote">Изменения мгновенно сохраняются для всех участников.</p>
+            <button className="invite-code" onClick={copyInvite} aria-label="Скопировать ссылку-приглашение">
+              <span className="invite-code-value"><small>КОД КОМНАТЫ</small><strong>{code}</strong></span>
+              <span className="invite-copy-action">{copied ? <Check /> : <Copy />}<span>{copied ? 'Скопировано' : 'Копировать'}</span></span>
+            </button>
+            <button className="share-invite-button" aria-label="Поделиться приглашением" onClick={shareInvite}><Share2 /><span>{canShare ? 'Поделиться' : 'Скопировать ссылку'}</span></button>
+            <div className={`copy-hint ${copyFailed ? 'is-error' : ''}`} aria-live="polite">
+              {copyFailed ? 'Не удалось скопировать. Сообщите друзьям код комнаты.' : copied ? 'Ссылка скопирована — можно отправлять' : 'Нажмите на код, чтобы скопировать ссылку'}
+            </div>
+          </section>
+
+          <section className="lobby-roster" aria-labelledby="players-title">
+            <div className="lobby-players-heading">
+              <div><span><UsersRound /> <b id="players-title">Игроки</b></span><p>{state.players.length ? 'Участники появляются здесь в реальном времени.' : 'Пока свободно — самое время позвать друзей.'}</p></div>
+              <b className="players-count"><strong>{state.players.length}</strong> / 8</b>
+            </div>
+            <div className="players-grid">
+              {state.players.map((player, index) => <PlayerCard key={player.id} player={player} isHost={false} isCurrent={player.id === playerId} index={index} onRemove={isHost && player.isBot ? () => onRemoveBot(player.id) : undefined} />)}
+              {Array.from({ length: emptySlots }, (_, index) => <div className="empty-player" key={`empty-${index}`}><span>+</span><div><b>Место свободно</b><small>Отправьте приглашение</small></div></div>)}
+            </div>
+            {isHost && <button className="bot-add-button" aria-label="Добавить бота" disabled={state.players.length >= 8} onClick={onAddBot}><span className="bot-add-icon"><Robot /></span><span><b>Добавить бота</b><small>{state.players.length >= 8 ? 'Все места заняты' : 'Для тренировки или недостающего игрока'}</small></span><Plus /></button>}
+          </section>
         </section>
-        {isHost ? <RoomSettingsPanel settings={state.settings} onChange={onSettings} /> : <div className="guest-rules-summary"><b>Темп игры</b><span>{state.settings.readingSpeed} зн./с · сигнал {state.settings.buzzSeconds} с</span><span>{state.settings.falseStarts ? 'Без фальстартов' : 'Фальстарты разрешены'} · {state.settings.normalPenalty ? 'Со штрафами' : 'Без штрафов'}</span></div>}
+
+        <div className="lobby-settings-column">
+          <section className={`launch-card ${hasEnoughPlayers ? 'is-ready' : ''}`} aria-labelledby="launch-title">
+            <div className="launch-card-top">
+              <span className="launch-role"><Crown /> {isHost ? 'ВЫ ВЕДУЩИЙ' : 'ВЫ ИГРОК'}</span>
+              <span className="launch-status"><i />{hasEnoughPlayers ? 'Команда собрана' : 'Сбор команды'}</span>
+            </div>
+            <h2 id="launch-title">{hasEnoughPlayers ? 'Можно начинать' : state.players.length === 1 ? 'Почти собрались' : 'Ждём соперников'}</h2>
+            <p>{hasEnoughPlayers ? 'Состав готов. Проверьте правила или начинайте с текущими настройками.' : 'Для старта нужно минимум два игрока, не считая ведущего.'}</p>
+            <div className="lobby-pack-summary" aria-label="Состав пакета">
+              <div><strong>{state.pack.rounds.length}</strong><span>{plural(state.pack.rounds.length, 'раунд', 'раунда', 'раундов')}</span></div>
+              <div><strong>{questionCount}</strong><span>{plural(questionCount, 'вопрос', 'вопроса', 'вопросов')}</span></div>
+              <div><strong>{enabledFeatures}</strong><span>{plural(enabledFeatures, 'механика', 'механики', 'механик')}</span></div>
+            </div>
+            {isHost
+              ? <>
+                  <button className="primary-button start-button" disabled={!canStart} onClick={onStart}><span className="start-button-icon"><Play fill="currentColor" /></span><span><b>Начать игру</b><small>{status !== 'online' ? 'Восстанавливаем соединение…' : hasEnoughPlayers ? `${state.players.length} ${plural(state.players.length, 'игрок', 'игрока', 'игроков')} готовы` : `Добавьте ещё ${2 - state.players.length}`}</small></span><Sparkles /></button>
+                  <div className="lobby-host-card"><Crown /><span><b>Вы управляете игрой</b><small>Выбираете вопросы и оцениваете ответы</small></span></div>
+                </>
+              : <div className="waiting-host"><span className="waiting-pulse" /><span><b>Ждём сигнала ведущего</b><small>Игра начнётся автоматически</small></span></div>}
+          </section>
+
+          <section className="rules-panel" aria-labelledby="rules-title">
+            <div className="rules-title-row">
+              <div><span className="rules-kicker">ДОПОЛНИТЕЛЬНЫЕ МЕХАНИКИ</span><h2 id="rules-title">Добавить азарта</h2><p>Или оставьте привычную классику.</p></div>
+              <span className="rules-count"><b>{enabledFeatures}</b> / 5</span>
+            </div>
+            {isHost && <div className="feature-presets" aria-label="Быстрый набор механик">
+              <span>Быстрый старт</span>
+              <div>{featurePresets.map((preset) => {
+                const active = features.every((feature) => state.features[feature.id] === preset.values[feature.id]);
+                return <button key={preset.id} type="button" aria-pressed={active} onClick={() => onFeatures({ ...preset.values })}>{preset.label}</button>;
+              })}</div>
+            </div>}
+            {isHost ? <div className="feature-list">
+              {features.map((feature) => <FeatureToggle key={feature.id} {...feature} checked={state.features[feature.id]} onChange={(checked) => onFeatures({ ...state.features, [feature.id]: checked })} />)}
+            </div> : <>
+              <p className="host-settings-note">Настройки задаёт ведущий. Вы видите выбранные правила.</p>
+              <div className="feature-list readonly">
+                {features.map((feature) => <div className={`feature-toggle ${state.features[feature.id] ? 'is-enabled' : ''}`} key={feature.id}><span className="feature-icon"><feature.icon /></span><div className="feature-copy"><strong>{feature.title}</strong><p>{feature.description}</p><span>{state.features[feature.id] ? `Включено · ${feature.detail}` : 'Выключено'}</span></div></div>)}
+              </div>
+            </>}
+            <p className="settings-footnote"><Check /> Изменения сразу видны всем участникам.</p>
+          </section>
+
+          {isHost ? <RoomSettingsPanel settings={state.settings} onChange={onSettings} /> : <>
+            <div className="guest-rules-summary"><b>Темп игры</b><span>{state.settings.readingSpeed} зн./с · сигнал {state.settings.buzzSeconds} с</span><span>{state.settings.falseStarts ? 'Без фальстартов' : 'Фальстарты разрешены'} · {state.settings.normalPenalty ? 'Со штрафами' : 'Без штрафов'}</span></div>
+            <div className="guest-play-hints"><span><Radio />Сигнал — кнопка или Пробел</span><span><Crown />Ведущий выбирает вопросы и оценивает ответы</span></div>
+          </>}
         </div>
       </main>
     </div>

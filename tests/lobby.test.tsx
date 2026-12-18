@@ -42,6 +42,14 @@ describe('Лобби', () => {
     expect(onSettings).toHaveBeenCalledWith(expect.objectContaining({ oralGame: false }));
   });
 
+  it('показывает масштаб пакета и понятную готовность к запуску', () => {
+    const state = makeLobby();
+    const questionCount = state.pack.rounds.reduce((sum, round) => sum + round.themes.reduce((count, theme) => count + theme.questions.length, 0), 0);
+    render(<MemoryRouter><LobbyPage state={state} playerId="host" code="TEST42" {...props()} /></MemoryRouter>);
+    expect(screen.getByText('Можно начинать')).toBeInTheDocument();
+    expect(document.querySelector('.lobby-pack-summary')).toHaveTextContent(new RegExp(`${questionCount}\\s*вопрос`));
+  });
+
   it('позволяет ведущему добавить и удалить бота, а гостю скрывает управление', async () => {
     const user = userEvent.setup();
     const onAddBot = vi.fn();
@@ -58,5 +66,32 @@ describe('Лобби', () => {
     rerender(<MemoryRouter><LobbyPage state={state} playerId="friend" code="TEST42" {...props({ onAddBot, onRemoveBot })} /></MemoryRouter>);
     expect(screen.queryByRole('button', { name: 'Добавить бота' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Удалить бота/ })).not.toBeInTheDocument();
+  });
+
+  it('применяет готовый пресет динамичной игры одним действием', async () => {
+    const onFeatures = vi.fn();
+    render(<MemoryRouter><LobbyPage state={makeLobby()} playerId="host" code="TEST42" {...props({ onFeatures })} /></MemoryRouter>);
+    expect(screen.getByRole('button', { name: 'Классика' })).toHaveAttribute('aria-pressed', 'true');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Динамика' }));
+    expect(onFeatures).toHaveBeenCalledWith({ streak: true, duel: false, blitz: true, missions: true, jackpot: false });
+  });
+
+  it('открывает системное меню отправки приглашения', async () => {
+    const share = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'share', { configurable: true, value: share });
+    try {
+      render(<MemoryRouter><LobbyPage state={makeLobby()} playerId="host" code="TEST42" {...props()} /></MemoryRouter>);
+      await userEvent.click(screen.getByRole('button', { name: 'Поделиться приглашением' }));
+      expect(share).toHaveBeenCalledWith(expect.objectContaining({ url: expect.stringContaining('/room/TEST42') }));
+    } finally {
+      Reflect.deleteProperty(navigator, 'share');
+    }
+  });
+
+  it('показывает гостю практические подсказки перед первой игрой', () => {
+    render(<MemoryRouter><LobbyPage state={makeLobby()} playerId="friend" code="TEST42" {...props()} /></MemoryRouter>);
+    expect(screen.getByText(/Сигнал — кнопка или Пробел/)).toBeInTheDocument();
+    expect(screen.getByText(/Ведущий выбирает вопросы и оценивает ответы/)).toBeInTheDocument();
   });
 });
