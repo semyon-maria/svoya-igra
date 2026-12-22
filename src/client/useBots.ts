@@ -20,7 +20,9 @@ export function useBots(state: GameState | null, playerId: string, send: Send, s
       timers.push(setTimeout(() => send('bot', { playerId: bot.id, action }), delay(index)));
     };
 
-    if (phase === 'buzzOpen' || (phase === 'reading' && !state.settings.falseStarts)) {
+    const currentKind = state.pack.rounds.flatMap((round) => round.themes).flatMap((theme) => theme.questions)
+      .find((item) => item.id === state.currentQuestionId)?.kind;
+    if (currentKind !== 'noRisk' && (phase === 'buzzOpen' || (phase === 'reading' && !state.settings.falseStarts))) {
       bots.filter((bot, index) => !state.excludedPlayerIds.includes(bot.id)
         && (!state.duel || [state.duel.challengerId, state.duel.opponentId].includes(bot.id))
         && (index === 0 || Math.random() <= (bot.botSkill ?? 0.65)))

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ArrowRight, Cat, Check, Crown, Flame, Gavel, Pause, Play, Radio, RotateCcw, Send, ShieldCheck, Sparkles, Swords, Target, Trophy, Vault, X } from '../icons';
+import { ArrowRight, Cat, Check, Copy, Crown, Flame, Gavel, ListBullets, Pause, Play, Question, Radio, RotateCcw, Send, ShieldCheck, Sparkles, Swords, Target, Trophy, Vault, X } from '../icons';
 import { Link } from 'react-router';
 import type { GameState } from '../../shared/game';
 import type { Question as PackQuestion } from '../../shared/types';
@@ -10,12 +10,14 @@ import { GameBoard } from '../components/GameBoard';
 import { MediaContent } from '../components/MediaContent';
 import { PhaseTimer } from '../components/PhaseTimer';
 import { Scoreboard } from '../components/Scoreboard';
+import { SoundPrankPanel } from '../components/SoundPrankPanel';
 
 interface GamePageProps {
   state: GameState;
   playerId: string;
   code: string;
   status: ConnectionStatus;
+  clockOffset?: number;
   buzzState: BuzzState;
   send: (type: string, payload?: Record<string, unknown>) => string | null;
   sendBuzz: () => void;
@@ -36,10 +38,12 @@ function WrittenAnswerForm({ onSubmit, disabled }: { onSubmit: (value: string) =
   return <form className="written-answer" onSubmit={submit}><label htmlFor="written-answer">Ваш письменный ответ</label><div><input id="written-answer" value={value} disabled={disabled} maxLength={1000} placeholder="Введите ответ…" onChange={(event) => setValue(event.target.value)} /><button className="primary-button" disabled={disabled || !value.trim()} type="submit"><Send /> Отправить</button></div>{disabled && <span><Check /> Ответ принят. Ждём остальных.</span>}</form>;
 }
 
-export function GamePage({ state, playerId, code, status, buzzState, send, sendBuzz }: GamePageProps) {
+export function GamePage({ state, playerId, code, status, clockOffset = 0, buzzState, send, sendBuzz }: GamePageProps) {
   const [stake, setStake] = useState(100);
   const [opponentId, setOpponentId] = useState('');
-  const [now, setNow] = useState(0);
+  const [now, setNow] = useState(() => Date.now() + clockOffset);
+  const [showHelp, setShowHelp] = useState(false);
+  const [copied, setCopied] = useState(false);
   const isHost = state.hostId === playerId;
   const question = getQuestion(state);
   const me = state.players.find((player) => player.id === playerId);
@@ -49,40 +53,57 @@ export function GamePage({ state, playerId, code, status, buzzState, send, sendB
 
   useEffect(() => {
     if (phase !== 'reading' || (!state.settings.partialText && !state.settings.partialImages)) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 100);
+    const update = () => setNow(Date.now() + clockOffset);
+    update();
+    const timer = window.setInterval(update, 100);
     return () => window.clearInterval(timer);
-  }, [phase, state.settings.partialImages, state.settings.partialText]);
+  }, [clockOffset, phase, state.settings.partialImages, state.settings.partialText]);
 
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      if (event.code !== 'Space' || event.repeat || ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(target?.tagName ?? '')) return;
-      const maySignal = phase === 'buzzOpen' || (phase === 'reading' && !state.settings.falseStarts);
-      if (me && maySignal && !state.excludedPlayerIds.includes(playerId)) { event.preventDefault(); sendBuzz(); }
+      if (event.key === 'Escape') { setShowHelp(false); return; }
+      if (event.repeat || ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(target?.tagName ?? '') || showHelp) return;
+      if (event.code === 'Space') {
+        const maySignal = question?.kind !== 'noRisk' && (phase === 'buzzOpen' || (phase === 'reading' && !state.settings.falseStarts));
+        if (me && maySignal && !state.excludedPlayerIds.includes(playerId)) { event.preventDefault(); sendBuzz(); }
+        return;
+      }
+      if (!isHost || status !== 'online') return;
+      if (event.key === 'Enter' && phase === 'answerReveal') { event.preventDefault(); send('next'); }
+      if (event.key === '1' && phase === 'answering') { event.preventDefault(); send('verdict', { correct: false }); }
+      if (event.key === '2' && phase === 'answering') { event.preventDefault(); send('verdict', { correct: true }); }
     };
     window.addEventListener('keydown', listener);
     return () => window.removeEventListener('keydown', listener);
-  }, [me, phase, playerId, sendBuzz, state.excludedPlayerIds, state.settings.falseStarts]);
+  }, [isHost, me, phase, playerId, question?.kind, send, sendBuzz, showHelp, state.excludedPlayerIds, state.settings.falseStarts, status]);
 
   useEffect(() => {
     if (!isHost || status !== 'online') return;
     const timers: number[] = [];
+    const serverNow = () => Date.now() + clockOffset;
     if (phase === 'reading' && state.readingEndsAt) {
-      timers.push(window.setTimeout(() => send('openBuzz'), Math.max(0, state.readingEndsAt - Date.now() + 30)));
+      timers.push(window.setTimeout(() => send('openBuzz'), Math.max(0, state.readingEndsAt - serverNow() + 30)));
     }
     if (phase === 'buzzOpen') {
       if (state.settings.buzzMode === 'randomEarly' && state.earlyBuzzPlayerIds.length > 0) {
-        timers.push(window.setTimeout(() => send('resolveBuzz'), Math.max(0, 330 - (Date.now() - (state.buzzStartedAt ?? Date.now())))));
+        timers.push(window.setTimeout(() => send('resolveBuzz'), Math.max(0, 330 - (serverNow() - (state.buzzStartedAt ?? serverNow())))));
       }
       if (state.buzzEndsAt) {
-        timers.push(window.setTimeout(() => send('reveal'), Math.max(0, state.buzzEndsAt - Date.now() + 30)));
+        timers.push(window.setTimeout(() => send('reveal'), Math.max(0, state.buzzEndsAt - serverNow() + 30)));
       }
+    }
+    if (phase === 'answering' && question?.kind === 'noRisk' && state.buzzEndsAt) {
+      timers.push(window.setTimeout(() => send('reveal'), Math.max(0, state.buzzEndsAt - serverNow() + 30)));
     }
     if (phase === 'answerReveal' && !state.settings.manualAdvance) {
       timers.push(window.setTimeout(() => send('next'), 4500));
     }
+    if (phase === 'blitz' && state.blitz?.startedAt) {
+      timers.push(window.setTimeout(() => send('next'), Math.max(0, state.blitz.startedAt + 15000 - serverNow() + 30)));
+    }
     return () => timers.forEach(window.clearTimeout);
-  }, [isHost, status, phase, state.revision, state.readingEndsAt, state.buzzStartedAt, state.buzzEndsAt, state.settings.buzzMode, state.settings.manualAdvance, state.earlyBuzzPlayerIds.length, send]);
+  }, [isHost, status, clockOffset, phase, state.revision, state.readingEndsAt, state.buzzStartedAt, state.buzzEndsAt, question?.kind, state.settings.buzzMode, state.settings.manualAdvance, state.earlyBuzzPlayerIds.length, state.blitz?.startedAt, send]);
 
   if (phase === 'results') {
     const winners = [...state.players].sort((a, b) => b.score - a.score);
@@ -99,27 +120,50 @@ export function GamePage({ state, playerId, code, status, buzzState, send, sendB
   const visibleQuestionTitle = phase === 'reading' && state.settings.partialText
     ? questionTitle.slice(0, Math.ceil(questionTitle.length * readingProgress)) : questionTitle;
   const questionMedia = question?.questionMedia;
-  const canBuzz = Boolean(me) && (phase === 'buzzOpen' || (phase === 'reading' && !state.settings.falseStarts)) && !state.excludedPlayerIds.includes(playerId) && (!state.duel || [state.duel.challengerId, state.duel.opponentId].includes(playerId));
+  const canBuzz = Boolean(me) && question?.kind !== 'noRisk' && (phase === 'buzzOpen' || (phase === 'reading' && !state.settings.falseStarts)) && !state.excludedPlayerIds.includes(playerId) && (!state.duel || [state.duel.challengerId, state.duel.opponentId].includes(playerId));
+  const optionLetters = ['А', 'Б', 'В', 'Г', 'Д', 'Е', 'Ж', 'З'];
+  const canSubmitOption = !isHost && phase === 'answering' && question?.kind === 'choice' && state.buzz?.playerId === playerId && !state.buzz?.answer && status === 'online';
+  const awaitingChoice = phase === 'answering' && question?.kind === 'choice' && !state.buzz?.answer && !answeringPlayer?.isBot;
   const finalEligible = state.players.filter((player) => state.settings.allPlayersFinal || player.score > 0);
   const canPlayFinal = phase !== 'final' || state.settings.allPlayersFinal || (me?.score ?? 0) > 0;
   const myAppeal = state.appeals.find((appeal) => appeal.playerId === playerId);
+  const copyRoomCode = async () => {
+    try { await navigator.clipboard.writeText(code); setCopied(true); window.setTimeout(() => setCopied(false), 1800); } catch { setCopied(false); }
+  };
 
   return <div className="game-shell">
-    <header className="topbar game-topbar"><Brand compact /><div className="game-round-label"><span>{state.pack.title}</span><b>{phase === 'blitz' ? 'Блиц-раунд' : state.pack.rounds[state.currentRoundIndex]?.title}</b></div><div className="topbar-actions">{isHost && <span className="host-role-chip"><Crown /> Ведущий</span>}{state.features.jackpot && <span className="jackpot-chip"><Vault /> {state.jackpot}</span>}<ConnectionBadge status={status} />{isHost && <button className="icon-control" onClick={() => send('pause')} aria-label="Пауза"><Pause /></button>}</div></header>
+    <header className="topbar game-topbar"><Brand compact /><div className="game-round-label"><span>{state.pack.title}</span><b>{phase === 'blitz' ? 'Блиц-раунд' : state.pack.rounds[state.currentRoundIndex]?.title}</b></div><div className="topbar-actions"><button className="room-code-button" onClick={copyRoomCode} aria-label="Скопировать код комнаты"><span>{code}</span><Copy />{copied && <small>Скопировано</small>}</button>{isHost && <span className="host-role-chip"><Crown /> Ведущий</span>}{state.features.jackpot && <span className="jackpot-chip"><Vault /> {state.jackpot}</span>}<ConnectionBadge status={status} /><button className="icon-control" onClick={() => setShowHelp(true)} aria-label="Управление и правила"><Question /></button>{isHost && <button className="icon-control" onClick={() => send('pause')} aria-label="Пауза"><Pause /></button>}</div></header>
     <Scoreboard state={state} playerId={playerId} onAdjust={(id, delta) => send('adjustScore', { playerId: id, delta })} />
+    {phase !== 'paused' && <SoundPrankPanel state={state} onPlay={(sound) => send('soundPrank', { sound })} />}
     <main className="game-main">
       {phase === 'board' && <GameBoard state={state} playerId={playerId} onSelect={(questionId) => send('select', { questionId })} />}
 
       {phase !== 'board' && questionTitle && <section className={`question-stage phase-${phase}`}>
-        <div className="question-topline"><span>{phase === 'blitz' ? `БЛИЦ · ${Number(state.blitz?.index ?? 0) + 1} / ${state.blitz?.questions.length}` : question?.kind === 'auction' ? <><Gavel /> АУКЦИОН</> : question?.kind === 'cat' ? <><Cat /> КОТ В МЕШКЕ</> : 'ВОПРОС'}</span>{question && <b>{question.price}</b>}</div>
+        <div className="question-topline"><span>{phase === 'blitz' ? `БЛИЦ · ${Number(state.blitz?.index ?? 0) + 1} / ${state.blitz?.questions.length}` : question?.kind === 'auction' ? <><Gavel /> АУКЦИОН</> : question?.kind === 'cat' ? <><Cat /> КОТ В МЕШКЕ</> : question?.kind === 'choice' ? <><ListBullets /> ВАРИАНТЫ ОТВЕТА</> : question?.kind === 'noRisk' ? <><ShieldCheck /> БЕЗ РИСКА</> : 'ВОПРОС'}</span>{question && <b>{question.price}</b>}</div>
         {state.duel && <div className="duel-banner"><Swords /> Дуэль: {state.players.find((p) => p.id === state.duel?.challengerId)?.name} против {state.players.find((p) => p.id === state.duel?.opponentId)?.name}<b>ставка {state.duel.stake}</b></div>}
-        {phase === 'reading' && state.readingEndsAt && <PhaseTimer endsAt={state.readingEndsAt} duration={Math.max(1500, Math.min(30000, Math.ceil(questionTitle.length / state.settings.readingSpeed * 1000)))} label="Ведущий зачитывает вопрос" />}
-        {phase === 'buzzOpen' && state.buzzEndsAt && <PhaseTimer endsAt={state.buzzEndsAt} duration={state.settings.buzzSeconds * 1000} label="Время на сигнал" signal />}
+        {phase === 'reading' && state.readingEndsAt && <PhaseTimer endsAt={state.readingEndsAt} duration={Math.max(1500, Math.min(30000, Math.ceil(questionTitle.length / state.settings.readingSpeed * 1000)))} clockOffset={clockOffset} label="Ведущий зачитывает вопрос" />}
+        {phase === 'buzzOpen' && state.buzzEndsAt && <PhaseTimer endsAt={state.buzzEndsAt} duration={state.settings.buzzSeconds * 1000} clockOffset={clockOffset} label="Время на сигнал" signal />}
+        {phase === 'blitz' && state.blitz?.startedAt && <PhaseTimer endsAt={state.blitz.startedAt + 15000} duration={15000} clockOffset={clockOffset} label="Время на письменный ответ" signal />}
+        {phase === 'answering' && question?.kind === 'noRisk' && state.buzzEndsAt && <PhaseTimer endsAt={state.buzzEndsAt} duration={15000} clockOffset={clockOffset} label="Время на ответ · без риска" signal />}
         <h1 className="question-text">{visibleQuestionTitle}</h1>
         {questionMedia && (!state.settings.partialImages || phase !== 'reading') && <MediaContent media={questionMedia} />}
         {questionMedia && state.settings.partialImages && phase === 'reading' && <div className="partial-media" style={{ clipPath: `inset(0 ${100 - readingProgress * 100}% 0 0)` }}><MediaContent media={questionMedia} /></div>}
 
         {isHost && question?.answerText && state.settings.showHostAnswers && !['answerReveal', 'blitz'].includes(phase) && (phase !== 'final' || state.settings.oralGame) && <div className="host-answer"><span>ОТВЕТ ДЛЯ ВЕДУЩЕГО</span><strong>{question.answerText}</strong></div>}
+
+        {question?.kind === 'noRisk' && ['reading', 'buzzOpen', 'answering'].includes(phase) && <div className="no-risk-notice"><ShieldCheck /><div><strong>Вопрос без риска</strong><span>Верный ответ: +{question.price} · ошибка или пропуск:{'\u00A0'}0</span></div></div>}
+
+        {question?.kind === 'choice' && question.options && ['reading', 'buzzOpen', 'answering'].includes(phase) && <div className="answer-options-wrap">
+          <div className="answer-options" role="group" aria-label="Варианты ответа">
+            {question.options.map((option, index) => {
+              const selected = state.buzz?.answer === option;
+              return <button type="button" key={`${option}-${index}`} className={`answer-option${selected ? ' is-selected' : ''}`} disabled={!canSubmitOption} onClick={() => send('submitAnswer', { value: option })}>
+                <span className="option-letter">{optionLetters[index] ?? index + 1}</span><span className="option-label">{option}</span>{selected && <Check className="option-check" />}
+              </button>;
+            })}
+          </div>
+          {phase === 'answering' && <p className="options-hint">{state.buzz?.answer ? 'Вариант выбран. Ждём вердикт ведущего.' : canSubmitOption ? 'Выберите один из вариантов' : 'Отвечающий выбирает один из вариантов'}</p>}
+        </div>}
 
         {phase === 'questionPreview' && question && <>
           {question.kind === 'normal' && !isHost && state.features.duel && state.activePlayerId === playerId && !state.usedDuels.includes(playerId) && <div className="special-control"><div><Swords /><span><b>Вызвать на дуэль?</b><small>Только вы и соперник сможете отвечать.</small></span></div><select aria-label="Соперник для дуэли" value={opponentId} onChange={(event) => setOpponentId(event.target.value)}><option value="">Выберите соперника</option>{state.players.filter((player) => player.id !== playerId).map((player) => <option key={player.id} value={player.id}>{player.name}</option>)}</select><select aria-label="Ставка дуэли" value={stake} onChange={(event) => setStake(Number(event.target.value))}><option value={100}>100</option><option value={200}>200</option><option value={300}>300</option></select><button disabled={!opponentId} onClick={() => send('duel', { opponentId, stake })}>Вызвать</button></div>}
@@ -129,12 +173,13 @@ export function GamePage({ state, playerId, code, status, buzzState, send, sendB
           {!isHost && <div className="waiting-host"><span className="waiting-pulse" /> Ведущий открывает ответ</div>}
         </>}
 
-        {phase === 'reading' && !isHost && !state.settings.falseStarts && <div className="buzz-zone reading-buzz"><p>Можно нажать раньше, если вы уже знаете ответ</p><button className={`buzz-button is-${buzzState}`} disabled={!canBuzz || buzzState === 'pending'} onClick={sendBuzz}><Radio /><strong>Я ЗНАЮ!</strong><small>ПРОБЕЛ</small></button></div>}
-        {phase === 'reading' && !isHost && state.settings.falseStarts && <div className="waiting-host"><span className="waiting-pulse" /> Сигнал откроется после чтения</div>}
+        {phase === 'reading' && !isHost && !state.settings.falseStarts && question?.kind !== 'noRisk' && <div className="buzz-zone reading-buzz"><p>Можно нажать раньше, если вы уже знаете ответ</p><button className={`buzz-button is-${buzzState}`} disabled={!canBuzz || buzzState === 'pending'} onClick={sendBuzz}><Radio /><strong>Я ЗНАЮ!</strong><small>ПРОБЕЛ</small></button></div>}
+        {phase === 'reading' && !isHost && question?.kind === 'noRisk' && <div className="waiting-host"><span className="waiting-pulse" /> Вопрос без риска — ответит выбравший игрок</div>}
+        {phase === 'reading' && !isHost && question?.kind !== 'noRisk' && state.settings.falseStarts && <div className="waiting-host"><span className="waiting-pulse" /> Сигнал откроется после чтения</div>}
 
         {phase === 'buzzOpen' && <div className="buzz-zone"><p>{isHost ? 'Ожидайте сигнал игрока' : state.duel ? 'Сигнал доступен только участникам дуэли' : 'Кто знает ответ?'}</p>{!isHost && <button className={`buzz-button is-${buzzState}`} disabled={!canBuzz || buzzState === 'pending'} onClick={sendBuzz}><span className="buzz-rings" /><Radio /><strong>{buzzState === 'pending' ? 'СИГНАЛ…' : buzzState === 'locked' ? 'ПРИНЯТО' : 'Я ЗНАЮ!'}</strong><small>{state.excludedPlayerIds.includes(playerId) ? 'Вы уже ответили' : 'НАЖМИТЕ ИЛИ ПРОБЕЛ'}</small></button>}</div>}
 
-        {phase === 'answering' && <div className="answering-panel"><div className="answering-player"><span className="live-dot" /><span>Отвечает</span><h2>{answeringPlayer?.name}</h2>{answeringPlayer?.id === playerId && <p>Ваш ответ! Скажите его вслух.</p>}{answeringPlayer?.isBot && state.buzz?.answer && <p className="bot-answer"><span>Ответ бота</span><strong>«{state.buzz.answer}»</strong></p>}</div>{isHost ? <div className="verdict-controls"><span>Вердикт ведущего</span><div><button className="wrong" onClick={() => send('verdict', { correct: false })}><X /> Неверно</button><button className="correct" onClick={() => send('verdict', { correct: true })}><Check /> Верно</button></div></div> : <span className="host-thinking">Ведущий оценивает ответ…</span>}</div>}
+        {phase === 'answering' && <div className="answering-panel"><div className="answering-player"><span className="live-dot" /><span>Отвечает</span><h2>{answeringPlayer?.name}</h2>{answeringPlayer?.id === playerId && <p>{question?.kind === 'choice' ? 'Ваш ответ! Выберите вариант выше.' : 'Ваш ответ! Скажите его вслух.'}{question?.kind === 'noRisk' && ' Ошибка не уменьшит счёт.'}</p>}{answeringPlayer?.isBot && state.buzz?.answer && <p className="bot-answer"><span>Ответ бота</span><strong>«{state.buzz.answer}»</strong></p>}{!answeringPlayer?.isBot && question?.kind === 'choice' && state.buzz?.answer && <p className="bot-answer"><span>Выбранный вариант</span><strong>«{state.buzz.answer}»</strong></p>}</div>{isHost ? <div className="verdict-controls"><span>{awaitingChoice ? 'Ждём выбора варианта' : 'Вердикт ведущего'}</span><div><button className="wrong" disabled={awaitingChoice} onClick={() => send('verdict', { correct: false })}><X /> Неверно <kbd>1</kbd></button><button className="correct" disabled={awaitingChoice} onClick={() => send('verdict', { correct: true })}><Check /> Верно <kbd>2</kbd></button></div></div> : <span className="host-thinking">Ведущий оценивает ответ…</span>}</div>}
 
         {phase === 'answerReveal' && question && <div className="answer-reveal"><span><Check /> ПРАВИЛЬНЫЙ ОТВЕТ</span><h2 className="answer-text">{question.answerText}</h2>{question.answerMedia && <MediaContent media={question.answerMedia} answer />}{isHost ? <><button className="primary-button" onClick={() => send('next')}>К табло <ArrowRight /></button>{state.canUndoVerdict && <button className="undo-button" onClick={() => send('undoVerdict')}><RotateCcw /> Отменить последний вердикт</button>}</> : <p>Ведущий возвращается к табло…</p>}</div>}
 
@@ -149,13 +194,32 @@ export function GamePage({ state, playerId, code, status, buzzState, send, sendB
           {isHost && <div className="host-written-controls"><span>Ответили: {phase === 'blitz' ? state.answerCounts?.blitz ?? Object.keys(state.blitz?.answers ?? {}).length : state.answerCounts?.final ?? (state.settings.oralGame ? Object.keys(state.oralFinalVerdicts).length : Object.keys(state.finalAnswers).length)} / {phase === 'final' ? finalEligible.length : state.players.length}</span><button className="primary-button" onClick={() => send('next')}>{phase === 'final' ? 'Подвести итоги' : 'Следующий вопрос'} <ArrowRight /></button></div>}
         </>}
 
-        {isHost && ['questionPreview', 'reading', 'buzzOpen', 'answering'].includes(phase) && <button className="reveal-link" onClick={() => send('reveal')}>Пропустить и показать ответ</button>}
+        {isHost && ['questionPreview', 'reading', 'buzzOpen', 'answering'].includes(phase) && <button className="reveal-link" onClick={() => send('reveal')}>{question?.kind === 'noRisk' ? 'Показать ответ без потери очков' : 'Пропустить и показать ответ'}</button>}
       </section>}
 
       {mission && <aside className={`mission-card ${mission.completed ? 'completed' : ''}`}><Target /><div><span>ВАША ТАЙНАЯ МИССИЯ</span><b>{mission.title}</b><p>{mission.description}</p></div><strong>{mission.completed ? '+300' : `${mission.progress} / ${mission.id === 'two-themes' ? 2 : 1}`}</strong></aside>}
       {me && state.features.streak && (state.streaks[playerId] ?? 0) > 1 && <aside className="streak-chip"><Flame /> Серия: {state.streaks[playerId]}</aside>}
     </main>
 
+    {showHelp && (
+      <div className="game-help-backdrop" onClick={() => setShowHelp(false)}>
+        <section className="game-help" role="dialog" aria-modal="true" aria-labelledby="game-help-title" onClick={(event) => event.stopPropagation()}>
+          <button className="help-close icon-control" autoFocus onClick={() => setShowHelp(false)} aria-label="Закрыть справку"><X /></button>
+          <span className="eyebrow"><Question /> БЫСТРАЯ СПРАВКА</span>
+          <h2 id="game-help-title">Играйте, не отвлекаясь</h2>
+          <div className="help-shortcuts">
+            <div><kbd>Пробел</kbd><span><b>Сигнал «Я знаю»</b><small>Работает, когда ответы открыты</small></span></div>
+            {isHost && <>
+              <div><kbd>1</kbd><span><b>Ответ неверный</b><small>Во время оценки ответа</small></span></div>
+              <div><kbd>2</kbd><span><b>Ответ верный</b><small>Во время оценки ответа</small></span></div>
+              <div><kbd>Enter</kbd><span><b>Вернуться к табло</b><small>После показа ответа</small></span></div>
+            </>}
+          </div>
+          <div className="help-prank-note"><Sparkles /><p><b>Звуковой розыгрыш</b>Пердёж или кряканье слышат все. Общая цена — 50 очков, она делится между всеми игроками. Между розыгрышами — пауза 8 секунд.</p></div>
+          <button className="primary-button" onClick={() => setShowHelp(false)}>Понятно, к игре <ArrowRight /></button>
+        </section>
+      </div>
+    )}
     {phase === 'paused' && <div className="pause-overlay"><Pause /><h1>Пауза</h1><p>Игра остановлена ведущим.</p>{isHost && <button className="primary-button" onClick={() => send('resume')}><Play /> Продолжить</button>}</div>}
     <div className="game-trust"><ShieldCheck /> Первый сигнал фиксируется на сервере</div>
   </div>;

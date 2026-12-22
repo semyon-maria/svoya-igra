@@ -1,4 +1,4 @@
-import { Cat, ChevronRight, CirclePlus, Gavel, Plus, Trash2 } from '../../icons';
+import { Cat, ChevronRight, CirclePlus, Gavel, ListBullets, Plus, ShieldCheck, Trash2 } from '../../icons';
 import type { GamePack } from '../../../shared/types';
 
 interface PackTreeProps {
@@ -32,7 +32,7 @@ export function PackTree(props: PackTreeProps) {
             </div>
             <div className="tree-questions">
               {theme.questions.map((question, qi) => <button key={question.id} className={ri === roundIndex && ti === themeIndex && qi === questionIndex ? 'is-active' : ''} onClick={() => onSelect(ri, ti, qi)}>
-                <b>{question.price}</b><span>{question.questionText}</span>{question.kind === 'cat' && <Cat aria-label="Кот в мешке" />}{question.kind === 'auction' && <Gavel aria-label="Аукцион" />}
+                <b>{question.price}</b><span>{question.questionText}</span>{question.kind === 'cat' && <Cat aria-label="Кот в мешке" />}{question.kind === 'auction' && <Gavel aria-label="Аукцион" />}{question.kind === 'choice' && <ListBullets aria-label="Варианты ответа" />}{question.kind === 'noRisk' && <ShieldCheck aria-label="Без риска" />}
               </button>)}
             </div>
           </div>)}

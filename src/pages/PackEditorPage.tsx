@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Check, Download, FileUp, Play, Save, Trash2 } from '../icons';
+import { ArrowLeft, Check, Download, FileUp, Play, Plus, Save, ShieldCheck, Trash2 } from '../icons';
 import { Link, useNavigate } from 'react-router';
 import type { GamePack, Question, Theme } from '../../shared/types';
-import { validatePack } from '../../shared/pack';
+import { describePackError, validatePack } from '../../shared/pack';
 import { Brand } from '../components/Brand';
 import { MediaPicker } from '../components/MediaPicker';
 import { PackTree } from '../components/editor/PackTree';
@@ -26,9 +26,10 @@ export function PackEditorPage() {
   const [roundIndex, setRoundIndex] = useState(0);
   const [themeIndex, setThemeIndex] = useState(0);
   const [questionIndex, setQuestionIndex] = useState(0);
-  const [notice, setNotice] = useState('Изменения сохраняются на этом устройстве');
+  const [notice, setNotice] = useState('Изменения сохраняются автоматически. Кнопка «Сохранить» фиксирует пакет сразу');
   const [importing, setImporting] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const navigate = useNavigate();
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -55,6 +56,67 @@ export function PackEditorPage() {
     Object.assign(draft.rounds[roundIndex]!.themes[themeIndex]!.questions[questionIndex]!, changes);
   });
   const select = (round: number, theme: number, question: number) => { setRoundIndex(round); setThemeIndex(theme); setQuestionIndex(question); };
+  const changeQuestionKind = (kind: Question['kind']) => {
+    if (kind === 'choice') {
+      const same = (a: string, b: string) => a.toLocaleLowerCase('ru-RU') === b.toLocaleLowerCase('ru-RU');
+      const first = question.answerText.trim() || 'Вариант 1';
+      const options = [first];
+      for (const item of question.options ?? []) {
+        const value = item.trim();
+        if (value && !options.some((existing) => same(existing, value))) options.push(value);
+      }
+      let n = 2;
+      while (options.length < 4) {
+        const candidate = `Вариант ${n++}`;
+        if (!options.some((existing) => same(existing, candidate))) options.push(candidate);
+      }
+      updateQuestion({ kind, options: options.slice(0, 8), answerText: options[0], acceptedAnswers: [] });
+      return;
+    }
+    updateQuestion({ kind, options: undefined });
+  };
+  const updateOption = (index: number, value: string) => {
+    const options = [...(question.options ?? [])];
+    const previous = options[index];
+    options[index] = value;
+    updateQuestion({ options, answerText: previous === question.answerText ? value : question.answerText });
+  };
+  const addOption = () => {
+    const options = [...(question.options ?? [])];
+    if (options.length >= 8) return;
+    let n = options.length + 1;
+    let candidate = `Вариант ${n}`;
+    while (options.some((item) => item.trim().toLocaleLowerCase('ru-RU') === candidate.toLocaleLowerCase('ru-RU'))) {
+      n += 1;
+      candidate = `Вариант ${n}`;
+    }
+    updateQuestion({ options: [...options, candidate] });
+  };
+  const removeOption = (index: number) => {
+    const options = [...(question.options ?? [])];
+    if (options.length <= 4) return;
+    options.splice(index, 1);
+    updateQuestion({ options, answerText: options.includes(question.answerText) ? question.answerText : options[0] ?? '' });
+  };
+  const saveNow = async () => {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    setSaving(true);
+    try {
+      const saved = await saveLocalPack(pack);
+      const time = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+      setNotice(saved ? `Сохранено на этом устройстве в ${time}` : 'Локальное сохранение недоступно в этом браузере');
+    } catch {
+      setNotice('Не удалось сохранить локально');
+    } finally {
+      setSaving(false);
+    }
+  };
+  const reportPackIssue = (reason: unknown) => {
+    const issue = describePackError(pack, reason);
+    if (issue.roundIndex !== undefined) select(issue.roundIndex, issue.themeIndex ?? 0, issue.questionIndex ?? 0);
+    setNotice(issue.message);
+    document.querySelector('.editor-status')?.scrollIntoView({ block: 'nearest' });
+  };
   const importFile = async (file?: File) => {
     if (!file) return;
     setImporting(true);
@@ -66,7 +128,7 @@ export function PackEditorPage() {
   };
   const exportPack = async () => {
     try { validatePack(pack); }
-    catch { setNotice('Проверьте: у каждого вопроса должны быть текст и ответ'); return; }
+    catch (reason) { reportPackIssue(reason); return; }
     setExporting(true);
     try {
       const data = await createSiqPackage(pack);
@@ -87,7 +149,7 @@ export function PackEditorPage() {
   };
   const play = async () => {
     try { validatePack(pack); await saveLocalPack(pack); navigate('/'); }
-    catch { setNotice('Заполните текст и правильный ответ у всех вопросов'); }
+    catch (reason) { reportPackIssue(reason); }
   };
   const addRound = () => {
     if (pack.rounds.length >= 20) return;
@@ -117,6 +179,7 @@ export function PackEditorPage() {
 
   return <div className="editor-shell">
     <header className="topbar editor-topbar"><Brand /><div className="editor-title"><span>РЕДАКТОР ПАКЕТОВ</span><b>{pack.title}</b></div><div className="editor-actions">
+      <button className="tool-button" disabled={saving || !loaded} onClick={() => void saveNow()} aria-label="Сохранить пакет на этом устройстве"><Save /> {saving ? 'Сохраняем…' : 'Сохранить'}</button>
       <label className="tool-button"><FileUp /> {importing ? 'Импорт…' : 'Импорт'}<input type="file" aria-label="Импорт пака" accept=".siq,.json" onChange={(event) => { const file = event.target.files?.[0]; event.currentTarget.value = ''; void importFile(file); }} /></label>
       <button className="tool-button" disabled={exporting} onClick={() => void exportPack()}><Download /> {exporting ? 'Упаковываем…' : 'Скачать .siq'}</button><button className="primary-button" onClick={() => void play()}><Play /> Играть</button>
     </div></header>
@@ -132,12 +195,38 @@ export function PackEditorPage() {
         </section>
         <section className="question-form">
           <div className="question-form-heading"><div><span>КАРТОЧКА ВОПРОСА</span><h2>Вопрос за {question.price}</h2><p>{round.title} · {theme.title}</p></div><button aria-label="Удалить вопрос" title="Удалить вопрос" disabled={theme.questions.length <= 1} onClick={() => { updatePack((draft) => { draft.rounds[roundIndex]!.themes[themeIndex]!.questions.splice(questionIndex, 1); }); setQuestionIndex(Math.max(0, questionIndex - 1)); }}><Trash2 /></button></div>
-          <div className="question-meta"><label>Стоимость<input type="number" min={1} max={1000000} value={question.price} onChange={(event) => updateQuestion({ price: Math.max(1, Number(event.target.value)) })} /></label><label>Тип вопроса<select value={question.kind} onChange={(event) => updateQuestion({ kind: event.target.value as Question['kind'] })}><option value="normal">Обычный</option><option value="auction">Аукцион</option><option value="cat">Кот в мешке</option></select></label></div>
+          <div className="question-meta">
+            <label>Стоимость<input type="number" min={1} max={1000000} value={question.price} onChange={(event) => updateQuestion({ price: Math.max(1, Number(event.target.value)) })} /></label>
+            <label>Тип вопроса<select value={question.kind} onChange={(event) => changeQuestionKind(event.target.value as Question['kind'])}>
+              <option value="normal">Обычный</option>
+              <option value="choice">Варианты ответа (4–8)</option>
+              <option value="noRisk">Без риска</option>
+              <option value="auction">Аукцион</option>
+              <option value="cat">Кот в мешке</option>
+            </select></label>
+          </div>
           <label className="editor-field"><span>Текст вопроса</span><textarea rows={5} value={question.questionText} onChange={(event) => updateQuestion({ questionText: event.target.value })} placeholder="Что нужно спросить у игроков?" /></label>
           <MediaPicker label="Медиа вопроса" value={question.questionMedia} onChange={(questionMedia) => updateQuestion({ questionMedia })} />
+          {question.kind === 'noRisk' && <div className="editor-no-risk-note"><ShieldCheck /><p><strong>Верный ответ приносит номинал.</strong> Ошибка или отказ от ответа — 0 очков, штрафа нет. Вопрос автоматически получает игрок, который его выбрал (или активный игрок, если выбрал ведущий).</p></div>}
           <div className="answer-divider"><Check /> ПРАВИЛЬНЫЙ ОТВЕТ</div>
-          <label className="editor-field"><span>Текст ответа</span><textarea rows={2} value={question.answerText} onChange={(event) => updateQuestion({ answerText: event.target.value })} /></label>
-          <label className="editor-field"><span>Допустимые варианты <small>через запятую, необязательно</small></span><input value={question.acceptedAnswers.join(', ')} onChange={(event) => updateQuestion({ acceptedAnswers: event.target.value.split(',').map((value) => value.trim()).filter(Boolean) })} /></label>
+          {question.kind === 'choice' ? <div className="options-editor">
+            <p className="answer-help">Добавьте от 4 до 8 вариантов и выберите один правильный. Игрок увидит варианты во время чтения, а после сигнала нажмёт нужный.</p>
+            <div className="options-list">
+              {(question.options ?? []).map((option, index) => <div className="option-row" key={index}>
+                <input aria-label={`Вариант ${index + 1}`} value={option} maxLength={500} onChange={(event) => updateOption(index, event.target.value)} />
+                <button type="button" aria-label={`Удалить вариант ${index + 1}`} title="Удалить вариант" disabled={(question.options?.length ?? 0) <= 4} onClick={() => removeOption(index)}><Trash2 /></button>
+              </div>)}
+            </div>
+            <button type="button" className="secondary-button option-add" aria-label="Добавить вариант" disabled={(question.options?.length ?? 0) >= 8} onClick={addOption}><Plus /> Добавить вариант</button>
+            <label className="editor-field"><span>Правильный вариант</span>
+              <select aria-label="Правильный вариант" value={question.answerText} onChange={(event) => updateQuestion({ answerText: event.target.value })}>
+                {(question.options ?? []).map((option, index) => <option key={index} value={option}>{option.trim() || `Вариант ${index + 1}`}</option>)}
+              </select>
+            </label>
+          </div> : <>
+            <label className="editor-field"><span>Текст ответа</span><textarea rows={2} value={question.answerText} onChange={(event) => updateQuestion({ answerText: event.target.value })} /></label>
+            <label className="editor-field"><span>Допустимые варианты <small>через запятую, необязательно</small></span><input value={question.acceptedAnswers.join(', ')} onChange={(event) => updateQuestion({ acceptedAnswers: event.target.value.split(',').map((value) => value.trim()).filter(Boolean) })} /></label>
+          </>}
           <p className="answer-help">Медиа ответа игроки увидят только после раскрытия правильного ответа.</p>
           <MediaPicker label="Медиа правильного ответа" value={question.answerMedia} onChange={(answerMedia) => updateQuestion({ answerMedia })} />
         </section>

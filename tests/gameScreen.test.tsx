@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { GamePage } from '../src/pages/GamePage';
@@ -37,6 +37,21 @@ describe('Игровой экран', () => {
     revealed.pack.rounds[0]!.themes[1]!.questions[2]!.answerMedia = { id: 'answer', kind: 'audio', src: '/answer.mp3', mime: 'audio/mpeg' };
     renderGame(revealed, 'friend');
     expect(screen.getByLabelText('Медиа правильного ответа')).toBeInTheDocument();
+  });
+
+  it('не открывает сигналы раньше серверного окончания чтения', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    const send = vi.fn();
+    const selected = applyCommand(started(), { type: 'select', actorId: 'host', actionId: 'clock-select', questionId: 'n-1-1-1' });
+    selected.readingEndsAt = 9_000;
+    render(<MemoryRouter><GamePage state={selected} playerId="host" code="TEST42" status="online" clockOffset={-3_000} send={send} sendBuzz={vi.fn()} buzzState="idle" /></MemoryRouter>);
+
+    vi.advanceTimersByTime(100);
+    expect(send).not.toHaveBeenCalledWith('openBuzz');
+    vi.advanceTimersByTime(2_000);
+    expect(send).toHaveBeenCalledWith('openBuzz');
+    vi.useRealTimers();
   });
 
   it('показывает ведущему реплику отвечающего бота', () => {
@@ -117,5 +132,103 @@ describe('Игровой экран', () => {
     expect(publicState.blitz?.answers.friend).toBeUndefined();
     renderGame(publicState, 'host');
     expect(screen.getByText('Ответили: 1 / 2')).toBeInTheDocument();
+  });
+});
+
+
+describe('Варианты ответа и вопросы без риска на экране', () => {
+  it('отправляет выбранный игроком вариант из расширенного списка', () => {
+    const send = vi.fn();
+    let state = started();
+    const target = state.pack.rounds[0]!.themes[0]!.questions[0]!;
+    target.kind = 'choice';
+    target.options = ['Пекин', 'Токио', 'Сеул', 'Бангкок', 'Сингапур', 'Дели'];
+    target.answerText = 'Токио';
+    state = applyCommand(state, { type: 'select', actorId: 'host', actionId: 'choice-select', questionId: target.id });
+    state.readingEndsAt = Date.now() - 1;
+    state = applyCommand(state, { type: 'openBuzz', actorId: 'host', actionId: 'choice-open' });
+    state = applyCommand(state, { type: 'buzz', actorId: 'friend', actionId: 'choice-buzz', receivedAt: Date.now() });
+
+    renderGame(state, 'friend', send);
+    fireEvent.click(screen.getByRole('button', { name: /Дели/ }));
+    expect(send).toHaveBeenCalledWith('submitAnswer', { value: 'Дели' });
+  });
+
+  it('показывает выбранный вариант ведущему и правила без риска', () => {
+    let state = started();
+    const target = state.pack.rounds[0]!.themes[0]!.questions[0]!;
+    target.kind = 'choice';
+    target.options = ['Пекин', 'Токио', 'Сеул', 'Бангкок'];
+    state = applyCommand(state, { type: 'select', actorId: 'host', actionId: 'choice-select-2', questionId: target.id });
+    state.readingEndsAt = Date.now() - 1;
+    state = applyCommand(state, { type: 'openBuzz', actorId: 'host', actionId: 'choice-open-2' });
+    state = applyCommand(state, { type: 'buzz', actorId: 'friend', actionId: 'choice-buzz-2', receivedAt: Date.now() });
+    state.buzz!.answer = 'Токио';
+    renderGame(state, 'host');
+    expect(screen.getByText('Выбранный вариант')).toBeInTheDocument();
+    expect(screen.getByText('«Токио»')).toBeInTheDocument();
+
+    target.kind = 'noRisk';
+    target.options = undefined;
+    state.phase = 'answering';
+    state.buzzEndsAt = Date.now() + 15_000;
+    renderGame(state, 'host');
+    expect(screen.getByText('Вопрос без риска')).toBeInTheDocument();
+    expect(screen.getByText(/Верный ответ: \+100/)).toBeInTheDocument();
+  });
+
+  it('не даёт сигналить на чтении без риска и сам раскрывает ответ по истечении таймера', () => {
+    vi.useFakeTimers();
+    try {
+      const send = vi.fn();
+      const sendBuzz = vi.fn();
+      let state = started();
+      const target = state.pack.rounds[0]!.themes[0]!.questions[0]!;
+      target.kind = 'noRisk';
+      state.settings.falseStarts = false;
+      state = applyCommand(state, { type: 'select', actorId: 'friend', actionId: 'nr-select', questionId: target.id });
+      const reading = renderGame(state, 'friend', send, sendBuzz);
+      expect(screen.queryByRole('button', { name: /Я ЗНАЮ!/ })).not.toBeInTheDocument();
+      fireEvent.keyDown(window, { code: 'Space', key: ' ' });
+      expect(sendBuzz).not.toHaveBeenCalled();
+      reading.unmount();
+
+      state.phase = 'answering';
+      state.buzz = { playerId: 'friend', receivedAt: Date.now() };
+      state.buzzEndsAt = Date.now() + 15_000;
+      renderGame(state, 'host', send);
+      act(() => { vi.advanceTimersByTime(14_900); });
+      expect(send).not.toHaveBeenCalledWith('reveal');
+      act(() => { vi.advanceTimersByTime(200); });
+      expect(send).toHaveBeenCalledWith('reveal');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('Звуковой розыгрыш и справка', () => {
+  it('запускает выбранный звук и открывает клавиатурную справку', () => {
+    const send = vi.fn();
+    renderGame(started(), 'friend', send);
+    fireEvent.click(screen.getByRole('button', { name: 'Прокрякать уткой для всех за 50 очков' }));
+    expect(send).toHaveBeenCalledWith('soundPrank', { sound: 'duck' });
+    fireEvent.click(screen.getByRole('button', { name: 'Управление и правила' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByText('Звуковой розыгрыш')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('показывает ведущему клавиши вердикта и отправляет их', () => {
+    const send = vi.fn();
+    let state = started();
+    state = applyCommand(state, { type: 'select', actorId: 'host', actionId: 'key-select', questionId: 'n-1-1-1' });
+    state.readingEndsAt = Date.now();
+    state = applyCommand(state, { type: 'openBuzz', actorId: 'host', actionId: 'key-open' });
+    state = applyCommand(state, { type: 'buzz', actorId: 'friend', actionId: 'key-buzz', receivedAt: Date.now() });
+    renderGame(state, 'host', send);
+    fireEvent.keyDown(window, { key: '2' });
+    expect(send).toHaveBeenCalledWith('verdict', { correct: true });
   });
 });

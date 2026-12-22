@@ -9,6 +9,7 @@ export type GameCommand =
   | (CommandBase & { type: 'openBuzz' })
   | (CommandBase & { type: 'buzz'; receivedAt: number })
   | (CommandBase & { type: 'verdict'; correct: boolean })
+  | (CommandBase & { type: 'submitAnswer'; value: string })
   | (CommandBase & { type: 'finalVerdict'; playerId: string; correct: boolean })
   | (CommandBase & { type: 'reveal' })
   | (CommandBase & { type: 'next' })
@@ -22,4 +23,5 @@ export type GameCommand =
   | (CommandBase & { type: 'passCat'; targetId: string })
   | (CommandBase & { type: 'submitWritten'; value: string; receivedAt: number })
   | (CommandBase & { type: 'resolveBuzz' })
-  | (CommandBase & { type: 'appeal'; choice: 'for' | 'against' });
+  | (CommandBase & { type: 'appeal'; choice: 'for' | 'against' })
+  | (CommandBase & { type: 'soundPrank'; sound: 'fart' | 'duck' });

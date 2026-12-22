@@ -48,6 +48,14 @@ export interface DuelState {
   attempts: number;
 }
 
+export interface SoundPrankState {
+  id: string;
+  sound: 'fart' | 'duck';
+  initiatedBy: string;
+  createdAt: number;
+  contributions: Record<string, number>;
+}
+
 interface VerdictSnapshot {
   players: PlayerState[];
   pack: GamePack;
@@ -91,6 +99,8 @@ export interface GameState {
   blitz: BlitzState | null;
   finalAnswers: Record<string, WrittenAnswer>;
   oralFinalVerdicts: Record<string, boolean>;
+  lastSoundPrank: SoundPrankState | null;
+  pausedTiming: { readingRemaining: number | null; buzzRemaining: number | null } | null;
   answerCounts?: { blitz: number; final: number };
   submittedPlayerIds?: { blitz: string[]; final: string[] };
   canUndoVerdict?: boolean;
@@ -188,6 +198,8 @@ export function createGame(
     blitz: createBlitz(seed, features.blitz),
     finalAnswers: {},
     oralFinalVerdicts: {},
+    lastSoundPrank: null,
+    pausedTiming: null,
     lastVerdict: null,
     log: [],
   };
@@ -252,6 +264,8 @@ export function normalizeGameState(state: GameState): GameState {
     earlyBuzzPlayerIds: state.earlyBuzzPlayerIds ?? [],
     appeals: state.appeals ?? [],
     oralFinalVerdicts: state.oralFinalVerdicts ?? {},
+    lastSoundPrank: state.lastSoundPrank ?? null,
+    pausedTiming: state.pausedTiming ?? null,
   };
 }
 
@@ -290,7 +304,8 @@ export function buzz(state: GameState, playerId: string, actionId: string, recei
   if (state.processedActionIds.includes(actionId)) return { state, accepted: false };
   const playerExists = state.players.some((player) => player.id === playerId) && playerId !== state.hostId;
   const duelAllows = !state.duel || [state.duel.challengerId, state.duel.opponentId].includes(playerId);
-  const readingAllowed = state.phase === 'reading' && !state.settings.falseStarts;
+  const questionKind = currentQuestion(state)?.kind;
+  const readingAllowed = state.phase === 'reading' && questionKind !== 'noRisk' && (questionKind === 'normal' || questionKind === 'choice') && !state.settings.falseStarts;
   const windowOpen = state.phase === 'buzzOpen' && (!state.buzzEndsAt || receivedAt <= state.buzzEndsAt);
   if (
     (!readingAllowed && !windowOpen)
@@ -429,9 +444,9 @@ function resolveWrong(state: GameState, actionId: string, playerId: string): Gam
   const penaltyEnabled = question.kind === 'auction'
     ? state.settings.auctionPenalty
     : question.kind === 'cat' ? state.settings.catPenalty : state.settings.normalPenalty;
-  const penalty = penaltyEnabled ? stake : 0;
+  const penalty = question.kind === 'noRisk' ? 0 : penaltyEnabled ? stake : 0;
   const excluded = [...new Set([...state.excludedPlayerIds, playerId])];
-  const singleResponder = question.kind !== 'normal' || state.forcedPlayerId !== null;
+  const singleResponder = !['normal', 'choice'].includes(question.kind) || state.forcedPlayerId !== null;
   const eligible = state.players.filter((item) => !excluded.includes(item.id));
   const finished = singleResponder || eligible.length === 0;
   const jackpot = state.features.jackpot && question.kind === 'normal'
@@ -448,7 +463,7 @@ function resolveWrong(state: GameState, actionId: string, playerId: string): Gam
     lastVerdict: before,
     appeals: [],
     ...(finished ? clearQuestionTimers() : openQuestionTimers(state.settings)),
-    log: [...state.log, `${playerId}: −${penalty}`],
+    log: [...state.log, `${playerId}: ${penalty > 0 ? `−${penalty}` : '0'}`],
   });
 }
 
@@ -546,6 +561,20 @@ export function applyCommand(state: GameState, command: GameCommand): GameState 
   if (command.type === 'buzz') {
     return buzz(state, command.actorId, command.actionId, command.receivedAt).state;
   }
+  if (command.type === 'soundPrank') {
+    if (['lobby', 'paused', 'results'].includes(state.phase) || (command.actorId !== state.hostId && !state.players.some((player) => player.id === command.actorId))) return state;
+    const now = Date.now();
+    if (state.lastSoundPrank && now - state.lastSoundPrank.createdAt < 8_000) return state;
+    const baseShare = Math.floor(50 / state.players.length);
+    const remainder = 50 - baseShare * state.players.length;
+    const contributions = Object.fromEntries(state.players.map((player, index) => [player.id, baseShare + (index < remainder ? 1 : 0)]));
+    const players = state.players.map((player) => ({ ...player, score: player.score - contributions[player.id]! }));
+    return changed(state, command.actionId, {
+      players,
+      lastSoundPrank: { id: command.actionId, sound: command.sound, initiatedBy: command.actorId, createdAt: now, contributions },
+      log: [...state.log, `${command.actorId}: звуковой розыгрыш, всего −50`],
+    });
+  }
   if (command.type === 'start') {
     if (!isHost || state.phase !== 'lobby' || state.players.length < 2) return state;
     return changed(state, command.actionId, { phase: 'board', activePlayerId: state.players[0]?.id ?? state.hostId });
@@ -555,13 +584,13 @@ export function applyCommand(state: GameState, command: GameCommand): GameState 
     if (state.phase !== 'board' || !found || found.roundIndex !== state.currentRoundIndex || found.question.played) return state;
     if (!isHost && (!state.settings.allowPlayerSelection || command.actorId !== state.activePlayerId)) return state;
     const isFinal = state.pack.rounds[state.currentRoundIndex]?.kind === 'final';
-    const phase = isFinal ? 'final' : found.question.kind === 'normal' ? 'reading' : 'questionPreview';
+    const phase = isFinal ? 'final' : ['normal', 'choice', 'noRisk'].includes(found.question.kind) ? 'reading' : 'questionPreview';
     return changed(state, command.actionId, {
       phase,
       currentQuestionId: command.questionId,
       buzz: null,
       excludedPlayerIds: [],
-      forcedPlayerId: null,
+      forcedPlayerId: found.question.kind === 'noRisk' && !isHost ? command.actorId : null,
       stakes: {},
       finalAnswers: {},
       oralFinalVerdicts: {},
@@ -598,7 +627,17 @@ export function applyCommand(state: GameState, command: GameCommand): GameState 
   if (command.type === 'openBuzz') {
     const question = currentQuestion(state);
     if (!isHost || !['questionPreview', 'reading'].includes(state.phase) || !question) return state;
-    if (question.kind === 'normal' && state.phase === 'reading' && state.settings.falseStarts && Date.now() < (state.readingEndsAt ?? 0)) return state;
+    if (['normal', 'choice'].includes(question.kind) && state.phase === 'reading' && state.settings.falseStarts && Date.now() < (state.readingEndsAt ?? 0)) return state;
+    if (question.kind === 'noRisk') {
+      const playerId = state.forcedPlayerId ?? state.activePlayerId;
+      if (!state.players.some((player) => player.id === playerId)) return state;
+      return changed(state, command.actionId, {
+        phase: 'answering',
+        buzz: { playerId, receivedAt: Date.now() },
+        ...clearQuestionTimers(),
+        buzzEndsAt: Date.now() + 15_000,
+      });
+    }
     if (question.kind === 'cat') {
       const playerId = state.forcedPlayerId ?? state.activePlayerId;
       if (!state.players.some((player) => player.id === playerId)) return state;
@@ -638,6 +677,15 @@ export function applyCommand(state: GameState, command: GameCommand): GameState 
       oralFinalVerdicts: { ...state.oralFinalVerdicts, [player.id]: command.correct },
     });
   }
+  if (command.type === 'submitAnswer') {
+    const question = currentQuestion(state);
+    const value = command.value.trim();
+    if (state.phase !== 'answering' || !state.buzz || state.buzz.answer || state.buzz.playerId !== command.actorId) return state;
+    if (!question || !value || value.length > 500) return state;
+    if (question.kind === 'choice' && !question.options?.includes(value)) return state;
+    if (!['choice', 'noRisk'].includes(question.kind)) return state;
+    return changed(state, command.actionId, { buzz: { ...state.buzz, answer: value } });
+  }
   if (command.type === 'verdict') {
     if (!isHost || state.phase !== 'answering' || !state.buzz) return state;
     return command.correct
@@ -650,11 +698,28 @@ export function applyCommand(state: GameState, command: GameCommand): GameState 
   }
   if (command.type === 'pause') {
     if (!isHost || state.phase === 'paused' || state.phase === 'lobby' || state.phase === 'results') return state;
-    return changed(state, command.actionId, { phase: 'paused', pausedFrom: state.phase });
+    const now = Date.now();
+    return changed(state, command.actionId, {
+      phase: 'paused',
+      pausedFrom: state.phase,
+      pausedTiming: {
+        readingRemaining: state.readingEndsAt ? Math.max(0, state.readingEndsAt - now) : null,
+        buzzRemaining: state.buzzEndsAt ? Math.max(0, state.buzzEndsAt - now) : null,
+      },
+    });
   }
   if (command.type === 'resume') {
     if (!isHost || state.phase !== 'paused' || !state.pausedFrom) return state;
-    return changed(state, command.actionId, { phase: state.pausedFrom, pausedFrom: undefined });
+    const now = Date.now();
+    return changed(state, command.actionId, {
+      phase: state.pausedFrom,
+      pausedFrom: undefined,
+      readingEndsAt: state.pausedTiming?.readingRemaining != null ? now + state.pausedTiming.readingRemaining : state.readingEndsAt,
+      buzzEndsAt: state.pausedTiming?.buzzRemaining != null ? now + state.pausedTiming.buzzRemaining : state.buzzEndsAt,
+      buzzStartedAt: state.pausedTiming?.buzzRemaining != null && state.buzzStartedAt
+        ? now - (state.settings.buzzSeconds * 1000 - state.pausedTiming.buzzRemaining) : state.buzzStartedAt,
+      pausedTiming: null,
+    });
   }
   if (command.type === 'adjustScore') {
     if (!isHost || !Number.isInteger(command.delta)) return state;

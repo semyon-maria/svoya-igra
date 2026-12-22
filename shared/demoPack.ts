@@ -4,6 +4,7 @@ interface QuestionInput {
   text: string;
   answer: string;
   kind?: Question['kind'];
+  options?: string[];
   accepted?: string[];
   questionMedia?: Question['questionMedia'];
   answerMedia?: Question['answerMedia'];
@@ -13,6 +14,7 @@ function question(round: number, theme: number, index: number, input: QuestionIn
   return {
     id: `n-${round}-${theme}-${index}`,
     kind: input.kind ?? 'normal',
+    ...(input.options ? { options: input.options } : {}),
     price: index * 100,
     questionText: input.text,
     answerText: input.answer,
@@ -45,7 +47,12 @@ export const demoPack: GamePack = {
           { text: 'Какая страна одновременно находится в Европе и Азии и имеет столицу Анкару?', answer: 'Турция', accepted: ['турция'] },
           { text: 'Какое озеро считается самым глубоким на Земле?', answer: 'Байкал', accepted: ['озеро байкал'] },
           { text: 'Столица Австралии?', answer: 'Канберра' },
-          { text: 'Какая река протекает через Париж?', answer: 'Сена' },
+          {
+            text: 'Какая река протекает через Париж?',
+            answer: 'Сена',
+            kind: 'choice',
+            options: ['Темза', 'Дунай', 'Рейн', 'Сена', 'Висла', 'Эльба'],
+          },
           { text: 'Какая страна занимает самую большую площадь в Южной Америке?', answer: 'Бразилия' },
         ]),
         theme(1, 2, 'Наука и природа', [
@@ -77,7 +84,7 @@ export const demoPack: GamePack = {
           { text: 'Сколько граней у обычного игрального кубика?', answer: '6', accepted: ['шесть'] },
           { text: 'Как называется список блюд в ресторане?', answer: 'Меню' },
           { text: 'Какой цвет получается при смешении синего и жёлтого?', answer: 'Зелёный', accepted: ['зеленый'] },
-          { text: 'Сколько дней в високосном году?', answer: '366', accepted: ['триста шестьдесят шесть'] },
+          { text: 'Сколько дней в високосном году?', answer: '366', kind: 'noRisk' },
           { text: 'Как называется фигура с тремя сторонами?', answer: 'Треугольник', kind: 'cat' },
         ]),
       ],

@@ -8,11 +8,12 @@ export interface MediaRef {
   title?: string;
 }
 
-export type QuestionKind = 'normal' | 'auction' | 'cat';
+export type QuestionKind = 'normal' | 'auction' | 'cat' | 'choice' | 'noRisk';
 
 export interface Question {
   id: string;
   kind: QuestionKind;
+  options?: string[];
   price: number;
   questionText: string;
   questionMedia?: MediaRef;

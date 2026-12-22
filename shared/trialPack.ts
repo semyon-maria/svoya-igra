@@ -7,7 +7,7 @@ function question(id: string, price: number, questionText: string, answerText: s
 export const trialPack: GamePack = {
   id: 'quick-trial-with-bots',
   title: 'Быстрый пробный раунд',
-  description: 'Шесть вопросов для проверки медиа, специальных правил и дополнительных механик, затем блиц и финал.',
+  description: 'Восемь вопросов для проверки медиа, специальных правил и дополнительных механик, затем блиц и финал.',
   rounds: [
     {
       id: 'trial-round',
@@ -40,6 +40,14 @@ export const trialPack: GamePack = {
             question('trial-normal', 100, 'Какая планета Солнечной системы ближе всего к Солнцу?', 'Меркурий'),
             question('trial-cat', 200, 'Как называется фигура с тремя сторонами?', 'Треугольник', { kind: 'cat' }),
             question('trial-auction', 300, 'Как называется спортивная дисциплина с последовательным плаванием, велосипедом и бегом?', 'Триатлон', { kind: 'auction' }),
+            question('trial-choice', 400, 'Какой газ составляет большую часть атмосферы Земли?', 'Азот', {
+              kind: 'choice',
+              options: ['Кислород', 'Углекислый газ', 'Азот', 'Аргон', 'Водород', 'Неон'],
+            }),
+            question('trial-norisk', 500, 'Сколько минут в одном часе?', '60', {
+              kind: 'noRisk',
+              acceptedAnswers: ['60 минут', 'шестьдесят'],
+            }),
           ],
         },
       ],

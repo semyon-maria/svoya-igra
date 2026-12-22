@@ -148,7 +148,7 @@ export function HomePage() {
               {error && <div className="form-error" role="alert">{error}</div>}
               <button className="primary-button button-md" disabled={busy} type="submit">{busy ? 'Открываем комнату…' : mode === 'create' ? 'Создать комнату' : 'Войти в игру'} <ArrowRight /></button>
             </form>
-            {mode === 'create' && <button className="secondary-button trial-button" type="button" disabled={busy} onClick={startTrial}><Robot /><span>{busy ? 'Готовим пробную игру…' : 'Пробная игра с ботами'}<small>6 вопросов · все механики · 3 соперника</small></span></button>}
+            {mode === 'create' && <button className="secondary-button trial-button" type="button" disabled={busy} onClick={startTrial}><Robot /><span>{busy ? 'Готовим пробную игру…' : 'Пробная игра с ботами'}<small>8 вопросов · все механики · 3 соперника</small></span></button>}
             <Link className="editor-link title-4" to="/editor"><FileUp /> Свои вопросы? Открыть редактор <ArrowUpRight /></Link>
             <small className="privacy-note caption-5">Никаких аккаунтов. Имя нужно только для табло.</small>
           </section>

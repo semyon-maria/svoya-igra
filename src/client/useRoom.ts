@@ -8,6 +8,7 @@ export function useRoom(session: RoomSession | null) {
   const [status, setStatus] = useState<ConnectionStatus>('offline');
   const [buzzState, setBuzzState] = useState<BuzzState>('idle');
   const [lastEvent, setLastEvent] = useState<ServerEvent | null>(null);
+  const [clockOffset, setClockOffset] = useState(0);
   const clientRef = useRef<RoomClient | null>(null);
 
   useEffect(() => {
@@ -19,6 +20,7 @@ export function useRoom(session: RoomSession | null) {
       client.onStatus(setStatus),
       client.onBuzzState(setBuzzState),
       client.onEvent(setLastEvent),
+      client.onClockOffset(setClockOffset),
     ];
     client.connect();
     return () => {
@@ -33,5 +35,5 @@ export function useRoom(session: RoomSession | null) {
   }, []);
   const sendBuzz = useCallback(() => clientRef.current?.sendBuzz(), []);
 
-  return { state, status, buzzState, lastEvent, send, sendBuzz };
+  return { state, status, buzzState, lastEvent, clockOffset, send, sendBuzz };
 }

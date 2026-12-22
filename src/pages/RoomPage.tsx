@@ -19,7 +19,7 @@ export function RoomPage() {
   const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState('');
   const [notice, setNotice] = useState('');
-  const { state, status, buzzState, lastEvent, send, sendBuzz } = useRoom(session);
+  const { state, status, buzzState, lastEvent, clockOffset, send, sendBuzz } = useRoom(session);
   useBots(state, session?.playerId ?? '', send, status);
 
   useEffect(() => {
@@ -48,7 +48,7 @@ export function RoomPage() {
   return <>
     {state.phase === 'lobby'
       ? <LobbyPage state={state} playerId={session.playerId} code={code} status={status} onFeatures={(features) => send('features', features as unknown as Record<string, unknown>)} onSettings={(settings) => send('settings', settings as unknown as Record<string, unknown>)} onPack={(pack) => uploadPackToRoom(pack, session)} onStart={() => send('start')} onAddBot={() => send('addBot')} onRemoveBot={(playerId) => send('removeBot', { playerId })} />
-      : <GamePage state={state} playerId={session.playerId} code={code} status={status} buzzState={buzzState} send={send} sendBuzz={sendBuzz} />}
+      : <GamePage state={state} playerId={session.playerId} code={code} status={status} clockOffset={clockOffset} buzzState={buzzState} send={send} sendBuzz={sendBuzz} />}
     {notice && <div className="event-toast" role="alert">{notice}</div>}
   </>;
 }

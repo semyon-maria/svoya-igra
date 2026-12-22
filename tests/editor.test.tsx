@@ -26,9 +26,30 @@ describe('Редактор пакета', () => {
     expect(screen.getByRole('navigation', { name: 'Структура пакета' })).toBeInTheDocument();
   });
 
+  it('показывает явную кнопку сохранения пакета', async () => {
+    render(<MemoryRouter><PackEditorPage /></MemoryRouter>);
+    expect(await screen.findByRole('button', { name: /Сохранить пакет/ })).toBeEnabled();
+  });
+
   it('скачивает полный SIQ и открывает импорт SIQ или старого JSON', () => {
     render(<MemoryRouter><PackEditorPage /></MemoryRouter>);
     expect(screen.getByRole('button', { name: /Скачать \.siq/ })).toBeEnabled();
     expect(screen.getByLabelText('Импорт пака')).toHaveAttribute('accept', '.siq,.json');
+  });
+
+  it('редактирует от 4 до 8 вариантов и выбирает правильный из списка', () => {
+    render(<MemoryRouter><PackEditorPage /></MemoryRouter>);
+    fireEvent.change(screen.getByLabelText('Тип вопроса'), { target: { value: 'choice' } });
+    expect(screen.getByLabelText('Вариант 1')).toBeInTheDocument();
+    expect(screen.getByLabelText('Вариант 4')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Вариант 5')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить вариант' }));
+    fireEvent.change(screen.getByLabelText('Вариант 5'), { target: { value: 'Пятый ответ' } });
+    fireEvent.change(screen.getByLabelText('Правильный вариант'), { target: { value: 'Пятый ответ' } });
+    expect(screen.getByLabelText('Правильный вариант')).toHaveValue('Пятый ответ');
+
+    fireEvent.change(screen.getByLabelText('Тип вопроса'), { target: { value: 'noRisk' } });
+    expect(screen.getByText(/Верный ответ приносит номинал/)).toBeInTheDocument();
   });
 });

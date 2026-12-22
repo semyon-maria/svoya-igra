@@ -40,6 +40,11 @@ describe('комната', () => {
     const restored = await restoredResponse.json() as RoomResponse;
     expect(restored.playerId).toBe(joined.playerId);
     expect(restored.state.players.map((player) => player.name)).toContain('Игрок');
+
+    const stateResponse = await workerExports.default.fetch(`https://local/api/rooms/${created.code}/state`, { headers: { 'x-session-token': created.token } });
+    const snapshot = await stateResponse.json() as { serverNow?: number };
+    expect(snapshot.serverNow).toEqual(expect.any(Number));
+    expect(Math.abs(Date.now() - snapshot.serverNow!)).toBeLessThan(1_000);
   });
 
   it('по WebSocket фиксирует ровно одного победителя гонки ответов', async () => {
@@ -167,7 +172,7 @@ describe('комната', () => {
     });
     expect(stateResponse.status).toBe(200);
     expect(stateResponse.headers.get('cache-control')).toBe('no-store');
-    expect(await stateResponse.json()).toEqual({ revision: 0, state: created.state });
+    expect(await stateResponse.json()).toEqual({ revision: 0, serverNow: expect.any(Number), state: created.state });
 
     const commandResponse = await workerExports.default.fetch(`https://local/api/rooms/${created.code}/command`, {
       method: 'POST',
@@ -259,6 +264,45 @@ describe('комната', () => {
   });
 });
 
+
+describe('Ответ по вариантам через сервер', () => {
+  it('принимает вариант отвечающего игрока и отклоняет чужую строку', async () => {
+    const customPack = structuredClone(demoPack);
+    const question = customPack.rounds[0]!.themes[0]!.questions[0]!;
+    question.kind = 'choice';
+    question.options = ['Альфа', 'Бета', 'Гамма', 'Дельта'];
+    question.answerText = 'Бета';
+    const created = await (await request('/api/rooms', {
+      name: 'Ведущий', pack: customPack, features: defaultFeatures,
+      settings: { ...defaultRoomSettings, falseStarts: false },
+    })).json() as RoomResponse;
+    const friend = await (await request(`/api/rooms/${created.code}/join`, { name: 'Игрок' })).json() as RoomResponse;
+    await request(`/api/rooms/${created.code}/join`, { name: 'Второй игрок' });
+
+    const sendCommand = async (session: RoomResponse, type: string, actionId: string, payload?: Record<string, unknown>) => {
+      const response = await workerExports.default.fetch(`https://local/api/rooms/${created.code}/command`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-session-token': session.token },
+        body: JSON.stringify({ roomId: created.roomId, sessionToken: session.token, actionId, expectedRevision: 0, type, payload }),
+      });
+      return { response, data: await response.json() as { error?: string; state?: { phase: string; buzz?: { answer?: string } } } };
+    };
+
+    const results = [
+      await sendCommand(created, 'start', 'choice-start'),
+      await sendCommand(created, 'select', 'choice-select', { questionId: question.id }),
+      await sendCommand(created, 'openBuzz', 'choice-open'),
+      await sendCommand(friend, 'buzz', 'choice-buzz'),
+    ];
+    for (const value of results) expect(value.response.status, value.data.error).toBe(200);
+
+    const invalid = await sendCommand(friend, 'submitAnswer', 'choice-invalid', { value: 'Не из списка' });
+    expect(invalid.response.status).toBe(400);
+    const accepted = await sendCommand(friend, 'submitAnswer', 'choice-answer', { value: 'Бета' });
+    expect(accepted.response.status).toBe(200);
+    expect(accepted.data.state?.buzz?.answer).toBe('Бета');
+  });
+});
 
 describe('Боты в комнате', () => {
   interface BotRoomResponse extends RoomResponse {

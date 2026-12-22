@@ -256,7 +256,7 @@ export class GameRoom extends DurableObject {
     const session = this.room.sessions[request.headers.get('x-session-token') ?? ''];
     if (!session) return error('Недействительная сессия', 401);
     await this.touchHttpSession(session);
-    return json({ revision: this.room.game.revision, state: selectPublicState(this.room.game, session.playerId) });
+    return json({ revision: this.room.game.revision, serverNow: Date.now(), state: selectPublicState(this.room.game, session.playerId) });
   }
 
   private async commandOverHttp(request: Request): Promise<Response> {
@@ -268,7 +268,7 @@ export class GameRoom extends DurableObject {
     await this.handleCommand(await request.text(), session, (event) => replies.push(event));
     const failure = replies.find((event) => event.type === 'error');
     if (failure) return json({ error: failure.message }, 400);
-    return json({ ok: true, revision: this.room.game.revision, state: selectPublicState(this.room.game, session.playerId) });
+    return json({ ok: true, revision: this.room.game.revision, serverNow: Date.now(), state: selectPublicState(this.room.game, session.playerId) });
   }
 
   private async touchHttpSession(session: Session): Promise<void> {
@@ -314,7 +314,7 @@ export class GameRoom extends DurableObject {
         return;
       }
       if (this.room.processedCommandIds.includes(command.actionId)) {
-        reply({ type: 'snapshot', revision: this.room.game.revision, state: selectPublicState(this.room.game, session.playerId) });
+        reply({ type: 'snapshot', revision: this.room.game.revision, serverNow: Date.now(), state: selectPublicState(this.room.game, session.playerId) });
         return;
       }
       if (command.type === 'features') {
@@ -530,7 +530,9 @@ export class GameRoom extends DurableObject {
       case 'resolveBuzz': return { ...base, type: 'resolveBuzz' };
       case 'buzz': return { ...base, type: 'buzz', receivedAt: Date.now() };
       case 'appeal': return payload.choice === 'for' || payload.choice === 'against' ? { ...base, type: 'appeal', choice: payload.choice } : null;
+      case 'soundPrank': return payload.sound === 'fart' || payload.sound === 'duck' ? { ...base, type: 'soundPrank', sound: payload.sound } : null;
       case 'verdict': return { ...base, type: 'verdict', correct: payload.correct === true };
+      case 'submitAnswer': return typeof payload.value === 'string' ? { ...base, type: 'submitAnswer', value: payload.value } : null;
       case 'finalVerdict': return typeof payload.playerId === 'string'
         ? { ...base, type: 'finalVerdict', playerId: payload.playerId, correct: payload.correct === true } : null;
       case 'reveal': return { ...base, type: 'reveal' };
@@ -557,7 +559,7 @@ export class GameRoom extends DurableObject {
 
   private sendSnapshot(socket: WebSocket, session: Session): void {
     if (!this.room) return;
-    this.send(socket, { type: 'snapshot', revision: this.room.game.revision, state: selectPublicState(this.room.game, session.playerId) });
+    this.send(socket, { type: 'snapshot', revision: this.room.game.revision, serverNow: Date.now(), state: selectPublicState(this.room.game, session.playerId) });
   }
 
   private broadcastEvent(name: string, payload?: Record<string, unknown>): void {

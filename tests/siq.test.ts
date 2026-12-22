@@ -26,6 +26,7 @@ function fullPack(): GamePack {
     rounds: [{ id: 'round-1', title: 'Первый раунд', kind: 'standard', themes: [{ id: 'theme-1', title: 'Разное', questions: [
       { id: 'question-1', kind: 'auction', price: 300, questionText: 'Что на экране?', questionMedia: { id: 'image-1', kind: 'image', src: 'data:image/png;base64,iVBORw0KGgo=', mime: 'image/png', title: 'picture.png' }, answerText: 'Основной ответ', answerMedia: { id: 'audio-1', kind: 'audio', src: 'data:audio/mpeg;base64,AQID', mime: 'audio/mpeg', title: 'answer.mp3' }, acceptedAnswers: ['Вариант один', 'Вариант два'], played: false },
       { id: 'question-2', kind: 'cat', price: 400, questionText: 'Видеовопрос', questionMedia: { id: 'video-1', kind: 'video', src: 'data:video/mp4;base64,BAUG', mime: 'video/mp4', title: 'clip.mp4' }, answerText: 'Видеоответ', acceptedAnswers: [], played: false },
+      { id: 'question-3', kind: 'choice', price: 500, questionText: 'Столица Франции?', options: ['Лион', 'Париж', 'Марсель', 'Лилль', 'Ницца'], answerText: 'Париж', acceptedAnswers: [], played: false },
     ] }] }],
   };
 }
@@ -70,6 +71,7 @@ describe('Полноценное сохранение пакета', () => {
     expect(questions[0]?.questionMedia?.src).toMatch(/^blob:/);
     expect(questions[0]?.answerMedia?.src).toMatch(/^blob:/);
     expect(questions[1]?.kind).toBe('cat');
+    expect(questions[2]).toMatchObject({ kind: 'choice', options: ['Лион', 'Париж', 'Марсель', 'Лилль', 'Ницца'], answerText: 'Париж' });
     const bytes = new Uint8Array(await (await fetch(questions[0]!.questionMedia!.src)).arrayBuffer());
     expect([...bytes]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
   });

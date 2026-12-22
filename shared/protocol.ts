@@ -4,8 +4,8 @@ import type { GameState } from './game';
 import { defaultRoomSettings, type FeatureSettings, type RoomSettings } from './types';
 
 const commandTypes = [
-  'start', 'select', 'openBuzz', 'buzz', 'verdict', 'finalVerdict', 'reveal', 'next', 'pause', 'resume', 'skip',
-  'adjustScore', 'undoVerdict', 'duel', 'placeStake', 'passCat', 'submitWritten', 'features', 'settings', 'resolveBuzz', 'appeal', 'addBot', 'removeBot', 'bot', 'ping',
+  'start', 'select', 'openBuzz', 'buzz', 'verdict', 'submitAnswer', 'finalVerdict', 'reveal', 'next', 'pause', 'resume', 'skip',
+  'adjustScore', 'undoVerdict', 'duel', 'placeStake', 'passCat', 'submitWritten', 'features', 'settings', 'resolveBuzz', 'appeal', 'soundPrank', 'addBot', 'removeBot', 'bot', 'ping',
 ] as const;
 
 const featuresSchema = z.object({
@@ -64,7 +64,7 @@ export type RoomCreateInput = z.infer<typeof roomCreateSchema>;
 export type JoinInput = z.infer<typeof joinSchema>;
 
 export type ServerEvent =
-  | { type: 'snapshot'; revision: number; state: GameState }
+  | { type: 'snapshot'; revision: number; serverNow: number; state: GameState }
   | { type: 'event'; revision: number; name: string; payload?: Record<string, unknown> }
   | { type: 'pong'; sentAt: number }
   | { type: 'error'; actionId?: string; code: string; message: string };

@@ -15,6 +15,7 @@ export type SocketFactory = (url: string) => WebSocket;
 
 interface HttpSnapshot {
   revision: number;
+  serverNow: number;
   state: GameState;
   error?: string;
 }
@@ -45,6 +46,8 @@ export class RoomClient {
   private readonly eventListeners = new Set<(event: ServerEvent) => void>();
   private readonly statusListeners = new Set<(status: ConnectionStatus) => void>();
   private readonly buzzListeners = new Set<(state: BuzzState) => void>();
+  private readonly clockListeners = new Set<(offset: number) => void>();
+  private clockOffset = 0;
   private readonly session: RoomSession;
   private readonly socketFactory: SocketFactory;
 
@@ -103,7 +106,7 @@ export class RoomClient {
       return actionId;
     }
     if (!this.socket || this.socket.readyState !== 1) {
-      this.emitError('Соединение ещё не готово', actionId);
+      void this.sendOverHttp(actionId, type, payload);
       return actionId;
     }
     this.socket.send(JSON.stringify({
@@ -156,6 +159,16 @@ export class RoomClient {
     return () => this.buzzListeners.delete(listener);
   }
 
+  onClockOffset(listener: (offset: number) => void): () => void {
+    this.clockListeners.add(listener);
+    listener(this.clockOffset);
+    return () => this.clockListeners.delete(listener);
+  }
+
+  serverNow(): number {
+    return Date.now() + this.clockOffset;
+  }
+
   private handleSocketClose(socket: WebSocket): void {
     if (this.socket !== socket || this.usingFallback) return;
     this.clearSocketTimers();
@@ -205,7 +218,7 @@ export class RoomClient {
       });
       if (this.intentionallyClosed) return;
       if (!response.ok) throw new Error(data.error ?? 'Не удалось обновить комнату');
-      this.receive({ type: 'snapshot', revision: data.revision, state: data.state });
+      this.receive({ type: 'snapshot', revision: data.revision, serverNow: data.serverNow, state: data.state });
       this.emitStatus('online');
     } catch {
       if (this.usingFallback && !this.intentionallyClosed) this.emitStatus('reconnecting');
@@ -236,7 +249,7 @@ export class RoomClient {
         this.emitError(data.error ?? 'Команда не принята сервером', actionId);
         return;
       }
-      this.receive({ type: 'snapshot', revision: data.revision, state: data.state });
+      this.receive({ type: 'snapshot', revision: data.revision, serverNow: data.serverNow, state: data.state });
       this.emitStatus('online');
     } catch {
       if (this.intentionallyClosed) return;
@@ -262,6 +275,8 @@ export class RoomClient {
 
   private receive(event: ServerEvent): void {
     if (event.type === 'snapshot') {
+      this.clockOffset = (Number.isFinite(event.serverNow) ? event.serverNow : Date.now()) - Date.now();
+      this.clockListeners.forEach((listener) => listener(this.clockOffset));
       if (event.revision < this.revision || (this.state && event.revision === this.revision)) return;
       this.revision = event.revision;
       this.state = event.state;

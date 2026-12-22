@@ -62,6 +62,28 @@ describe('RoomClient', () => {
     client.close();
   });
 
+  it('переводит серверные отметки в локальное время при разных часах', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    let socket: FakeWebSocket | null = null;
+    const client = new RoomClient(
+      { code: 'ABC234', roomId: 'room', token: 'secret-token-123', playerId: 'me' },
+      (url) => { socket = new FakeWebSocket(url); return socket as unknown as WebSocket; },
+    );
+    const offsets: number[] = [];
+    client.onClockOffset((offset) => offsets.push(offset));
+    client.connect();
+    socket!.open();
+    const state = createGame(demoPack, ['me', 'other'], defaultFeatures, 1);
+    socket!.message({ type: 'snapshot', revision: 7, serverNow: 7_000, state });
+
+    expect(client.serverNow()).toBe(7_000);
+    expect(offsets).toEqual([0, -3_000]);
+    vi.advanceTimersByTime(250);
+    expect(client.serverNow()).toBe(7_250);
+    client.close();
+  });
+
   it('обнаруживает молчащее соединение за секунды, а не за минуты', async () => {
     vi.useFakeTimers();
     vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
@@ -229,6 +251,34 @@ describe('RoomClient', () => {
 
     const getRequests = fetchMock.mock.calls.filter(([input]) => String(input).includes('/state'));
     expect(getRequests).toHaveLength(4);
+    client.close();
+  });
+
+  it('не теряет команду, нажатую до открытия WebSocket, а сразу отправляет её по HTTPS', async () => {
+    const state = createGame(demoPack, ['me', 'other'], defaultFeatures, 1);
+    state.revision = 9;
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ ok: true, revision: 9, state }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    let socket: FakeWebSocket | null = null;
+    const client = new RoomClient(
+      { code: 'ABC234', roomId: 'room', token: 'secret-token-123', playerId: 'me' },
+      (url) => { socket = new FakeWebSocket(url); return socket as unknown as WebSocket; },
+    );
+    const errors: string[] = [];
+    const snapshots: unknown[] = [];
+    client.onEvent((event) => { if (event.type === 'error') errors.push(event.message); });
+    client.onSnapshot((snapshot) => snapshots.push(snapshot));
+    client.connect();
+
+    client.send('pause');
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/command'), expect.objectContaining({ method: 'POST' })));
+
+    expect(errors).toEqual([]);
+    await vi.waitFor(() => expect(snapshots).toEqual([state]));
+    expect(socket!.sent).toEqual([]);
     client.close();
   });
 });

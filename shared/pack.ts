@@ -11,7 +11,8 @@ const mediaSchema = z.object({
 
 const questionSchema = z.object({
   id: z.string().min(1),
-  kind: z.enum(['normal', 'auction', 'cat']),
+  kind: z.enum(['normal', 'auction', 'cat', 'choice', 'noRisk']),
+  options: z.array(z.string().trim().min(1).max(500)).min(4).max(8).optional(),
   price: z.number().int().positive().max(1_000_000),
   questionText: z.string().trim().min(1).max(20_000),
   questionMedia: mediaSchema.optional(),
@@ -60,6 +61,73 @@ export function validatePack(value: unknown): GamePack {
   for (const question of questions) {
     if (ids.has(question.id)) throw new Error(`Повторяющийся id вопроса: ${question.id}`);
     ids.add(question.id);
+    if (question.kind === 'choice') {
+      const options = question.options ?? [];
+      const unique = new Set(options.map((option) => option.toLocaleLowerCase('ru-RU')));
+      if (options.length < 4 || options.length > 8 || unique.size !== options.length) {
+        throw new Error(`Вопрос ${question.id}: нужно от 4 до 8 разных вариантов (уникальные значения)`);
+      }
+      if (!options.includes(question.answerText)) {
+        throw new Error(`Вопрос ${question.id}: правильный ответ должен быть одним из вариантов списка`);
+      }
+    }
   }
   return pack;
+}
+
+export interface PackIssue {
+  message: string;
+  roundIndex?: number;
+  themeIndex?: number;
+  questionIndex?: number;
+}
+
+/**
+ * Превращает ошибку валидации (zod или текстовую) в понятное указание:
+ * где именно в паке проблема и что нужно заполнить. Индексы позволяют
+ * редактору самому перейти к проблемному вопросу.
+ */
+export function describePackError(pack: GamePack, reason: unknown): PackIssue {
+  if (!(reason instanceof z.ZodError)) {
+    return { message: reason instanceof Error ? reason.message : 'Пакет заполнен с ошибками' };
+  }
+  const issue = reason.issues[0];
+  const path = issue?.path ?? [];
+  const at = (key: string) => {
+    const index = path.indexOf(key);
+    return index >= 0 && typeof path[index + 1] === 'number' ? path[index + 1] as number : undefined;
+  };
+  const roundIndex = at('rounds');
+  const themeIndex = at('themes');
+  const questionIndex = at('questions');
+  const field = String(path[path.length - 1] ?? '');
+  const round = roundIndex !== undefined ? pack.rounds[roundIndex] : undefined;
+  const theme = round && themeIndex !== undefined ? round.themes[themeIndex] : undefined;
+  const question = theme && questionIndex !== undefined ? theme.questions[questionIndex] : undefined;
+  const place = question
+    ? `Вопрос за ${question.price} · ${theme?.title || 'тема без названия'} · ${round?.title || 'раунд'}`
+    : theme
+      ? `Тема «${theme.title}» · ${round?.title || 'раунд'}`
+      : round
+        ? `Раунд «${round.title}»`
+        : '';
+  const labels: Record<string, string> = {
+    title: 'название',
+    questionText: 'текст вопроса',
+    answerText: 'правильный ответ',
+    price: 'стоимость',
+    options: 'варианты ответа (от 4 до 8)',
+    themes: 'темы',
+    questions: 'вопросы',
+  };
+  const action = field === 'questionText' || field === 'answerText'
+    ? `заполните ${labels[field]}`
+    : field === 'title'
+      ? 'укажите название'
+      : labels[field]
+        ? `проверьте: ${labels[field]}`
+        : issue?.code === 'too_big'
+          ? 'сократите слишком длинное значение'
+          : 'проверьте значение';
+  return { message: `${place ? `${place}: ` : ''}${action}`, roundIndex, themeIndex, questionIndex };
 }

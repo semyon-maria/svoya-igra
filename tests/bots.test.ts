@@ -10,10 +10,10 @@ describe('Пробный пак и ответы ботов', () => {
   it('содержит короткую игру со всеми типами медиа и специальных вопросов', () => {
     expect(() => validatePack(trialPack)).not.toThrow();
     expect(trialPack.rounds).toHaveLength(2);
-    expect(trialPack.rounds[0]?.themes.flatMap((theme) => theme.questions)).toHaveLength(6);
+    expect(trialPack.rounds[0]?.themes.flatMap((theme) => theme.questions)).toHaveLength(8);
     expect(trialPack.rounds[1]?.kind).toBe('final');
     expect(new Set(allQuestions.map((question) => question.questionMedia?.kind))).toEqual(new Set(['image', 'audio', 'video', undefined]));
-    expect(new Set(allQuestions.map((question) => question.kind))).toEqual(new Set(['normal', 'cat', 'auction']));
+    expect(new Set(allQuestions.map((question) => question.kind))).toEqual(new Set(['normal', 'cat', 'auction', 'choice', 'noRisk']));
   });
 
   it('не меняет основной демонстрационный пакет', () => {
