@@ -3,7 +3,8 @@ import { ArrowRight, ArrowUpRight, Check, FileUp, Gamepad2, Image, Music2, Robot
 import { Link, useNavigate } from 'react-router';
 import { demoPack } from '../../shared/demoPack';
 import { trialPack } from '../../shared/trialPack';
-import { defaultFeatures, defaultRoomSettings } from '../../shared/types';
+import { defaultFeatures, defaultRoomSettings, type GamePack } from '../../shared/types';
+import { describePackError, validatePack } from '../../shared/pack';
 import { Brand } from '../components/Brand';
 import { Reveal } from '../components/Reveal';
 import { TaglineReveal } from '../components/TaglineReveal';
@@ -21,7 +22,7 @@ const faqs = [
   ['Как друзья попадут в игру?', 'Отправьте им ссылку или шестизначный код комнаты. Каждый введёт своё имя и сразу появится в лобби.'],
   ['Не будет ли задержки при ответе?', 'Сигнал сразу отправляется на сервер. Он фиксирует первого игрока и блокирует остальные сигналы, поэтому исход не зависит от скорости интерфейса.'],
   ['Можно играть со своими вопросами?', 'Да. Откройте редактор, создайте раунды и темы или импортируйте готовый пакет в формате SIQ.'],
-  ['Какие медиа поддерживаются?', 'В вопрос и правильный ответ можно добавить изображение, аудио или видео размером до 25 МБ.'],
+  ['Какие медиа поддерживаются?', 'В вопрос и правильный ответ можно добавить изображение, аудио или видео размером до 6 МБ.'],
   ['Новые механики обязательны?', 'Нет. Серию, дуэли, блиц, миссии и джекпот ведущий включает или отключает перед началом игры.'],
 ] as const;
 
@@ -41,10 +42,15 @@ export function HomePage() {
     setError('');
     if (!name.trim()) return setError('Представьтесь, чтобы друзья узнали вас');
     if (mode === 'join' && code.trim().length !== 6) return setError('Код комнаты состоит из 6 символов');
+    const roomCode = code.trim().toUpperCase();
+    const packToUpload: GamePack | null = mode === 'create' && selectedPack.id !== demoPack.id ? selectedPack : null;
+    if (packToUpload) {
+      try { validatePack(packToUpload); }
+      catch (reason) { setError(describePackError(packToUpload, reason).message); return; }
+    }
     setBusy(true);
+    let data: RoomSession & { error?: string };
     try {
-      const roomCode = code.trim().toUpperCase();
-      const packToUpload = mode === 'create' && selectedPack.id !== demoPack.id ? selectedPack : null;
       const response = await fetch(apiUrl(mode === 'create' ? '/api/rooms' : `/api/rooms/${roomCode}/join`), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -52,13 +58,21 @@ export function HomePage() {
           ? { name: name.trim(), pack: demoPack, features: defaultFeatures, settings: defaultRoomSettings }
           : { name: name.trim() }),
       });
-      const data = await response.json() as RoomSession & { error?: string };
+      data = await response.json().catch(() => ({})) as RoomSession & { error?: string };
       if (!response.ok) throw new Error(data.error ?? 'Не удалось открыть комнату');
-      saveSession(data);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Проверьте соединение и повторите');
+      setBusy(false);
+      return;
+    }
+
+    saveSession(data);
+    try {
       if (packToUpload) await uploadPackToRoom(packToUpload, data);
       navigate(`/room/${data.code}`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Проверьте соединение и повторите');
+      const message = reason instanceof Error ? reason.message : 'Не удалось загрузить выбранный пакет в комнату';
+      navigate(`/room/${data.code}`, { state: { packUploadError: `${message}. Комната создана с демо-пакетом — пакет можно загрузить в лобби.` } });
     } finally {
       setBusy(false);
     }
@@ -79,7 +93,7 @@ export function HomePage() {
           bots: 3,
         }),
       });
-      const data = await response.json() as RoomSession & { error?: string };
+      const data = await response.json().catch(() => ({})) as RoomSession & { error?: string };
       if (!response.ok) throw new Error(data.error ?? 'Не удалось создать пробную игру');
       saveSession(data);
       navigate(`/room/${data.code}`);

@@ -541,3 +541,184 @@ describe('Боты в комнате', () => {
     host.close();
   });
 });
+
+
+describe('Серверная устойчивость (хаос-аудит)', () => {
+  interface SessionInfo { code: string; roomId: string; token: string; playerId: string }
+  interface PublicSnapshot {
+    phase: string;
+    revision: number;
+    hostId: string;
+    players: Array<{ id: string; score: number; connected: boolean }>;
+    buzz?: { playerId: string; answer?: string } | null;
+  }
+
+  function normalQuestionId(): string {
+    const round = demoPack.rounds[0]!;
+    const theme = round.themes.find((item) => item.questions.some((q) => q.kind === 'normal'))!;
+    return theme.questions.find((q) => q.kind === 'normal')!.id;
+  }
+
+  async function httpCommand(code: string, session: SessionInfo, type: string, payload?: Record<string, unknown>, actionId = crypto.randomUUID()) {
+    const response = await workerExports.default.fetch(`https://local/api/rooms/${code}/command`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-session-token': session.token },
+      body: JSON.stringify({ roomId: session.roomId, sessionToken: session.token, actionId, expectedRevision: 0, type, ...(payload ? { payload } : {}) }),
+    });
+    const data = await response.json() as { state?: PublicSnapshot; error?: string; code?: string };
+    return { response, data };
+  }
+
+  async function readState(code: string, token: string): Promise<PublicSnapshot> {
+    const response = await workerExports.default.fetch(`https://local/api/rooms/${code}/state`, { headers: { 'x-session-token': token } });
+    const data = await response.json() as { state: PublicSnapshot };
+    return data.state;
+  }
+
+  async function openWs(code: string, token: string): Promise<WebSocket> {
+    const response = await workerExports.default.fetch(`https://local/api/rooms/${code}/ws?token=${token}`, { headers: { Upgrade: 'websocket' } });
+    const socket = response.webSocket!;
+    socket.accept();
+    return socket;
+  }
+
+  it('проигравшему сигналу и повтору actionId отвечает 200 со снимком, а не ошибкой', async () => {
+    const host = await (await request('/api/rooms', { name: 'Ведущий', pack: demoPack, features: defaultFeatures, settings: { ...defaultRoomSettings, falseStarts: false } })).json() as SessionInfo;
+    const p1 = await (await request(`/api/rooms/${host.code}/join`, { name: 'Первый' })).json() as SessionInfo;
+    const p2 = await (await request(`/api/rooms/${host.code}/join`, { name: 'Второй' })).json() as SessionInfo;
+    await httpCommand(host.code, host, 'start');
+    await httpCommand(host.code, host, 'select', { questionId: normalQuestionId() });
+    await httpCommand(host.code, host, 'openBuzz');
+
+    const first = await httpCommand(host.code, p1, 'buzz', undefined, 'race-p1');
+    expect(first.response.status).toBe(200);
+    const second = await httpCommand(host.code, p2, 'buzz', undefined, 'race-p2');
+    expect(second.response.status).toBe(200);
+    expect(second.data.state?.phase).toBe('answering');
+    expect(second.data.state?.buzz?.playerId).toBe(p1.playerId);
+
+    const duplicate = await httpCommand(host.code, p1, 'buzz', undefined, 'race-p1');
+    expect(duplicate.response.status).toBe(200);
+    expect(duplicate.data.state?.revision).toBe(second.data.state?.revision);
+  });
+
+  it('возвращает 400 JSON с CORS на невалидный пакет, битый JSON и небулев вердикт', async () => {
+    const origin = 'https://semyon-maria.github.io';
+    const host = await (await request('/api/rooms', { name: 'Ведущий', pack: demoPack, features: defaultFeatures, settings: { ...defaultRoomSettings, falseStarts: false } })).json() as SessionInfo;
+    const p1 = await (await request(`/api/rooms/${host.code}/join`, { name: 'Игрок' })).json() as SessionInfo;
+
+    const badPack = structuredClone(demoPack) as unknown as Record<string, unknown>;
+    badPack.title = 'Проверка ошибок';
+    const rounds = badPack.rounds as Array<{ themes: Array<{ questions: Array<Record<string, unknown>> }> }>;
+    const q = rounds[0]!.themes[0]!.questions[0]!;
+    q.kind = 'choice';
+    q.options = ['Альфа', 'Бета', 'Гамма', 'Дельта'];
+    q.answerText = 'Не из списка';
+    const packResponse = await workerExports.default.fetch(`https://local/api/rooms/${host.code}/pack`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-session-token': host.token, Origin: origin },
+      body: JSON.stringify({ pack: badPack }),
+    });
+    expect(packResponse.status).toBe(400);
+    expect(packResponse.headers.get('access-control-allow-origin')).toBe(origin);
+    const packBody = await packResponse.json() as { error?: string };
+    expect(typeof packBody.error).toBe('string');
+
+    const brokenJoin = await workerExports.default.fetch(`https://local/api/rooms/${host.code}/join`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Origin: origin },
+      body: '{broken',
+    });
+    expect(brokenJoin.status).toBe(400);
+    expect(brokenJoin.headers.get('access-control-allow-origin')).toBe(origin);
+    expect(await brokenJoin.json()).toHaveProperty('error');
+
+    await httpCommand(host.code, host, 'start');
+    await httpCommand(host.code, host, 'select', { questionId: normalQuestionId() });
+    await httpCommand(host.code, host, 'openBuzz');
+    await httpCommand(host.code, p1, 'buzz');
+    const before = (await readState(host.code, host.token)).players.find((p) => p.id === p1.playerId)?.score;
+    const badVerdict = await httpCommand(host.code, host, 'verdict', { correct: 'yes' });
+    expect(badVerdict.response.status).toBe(400);
+    const after = (await readState(host.code, host.token)).players.find((p) => p.id === p1.playerId)?.score;
+    expect(after).toBe(before);
+  });
+
+  it('сохраняет игрока онлайн при закрытии одного из двух его сокетов', async () => {
+    const host = await (await request('/api/rooms', { name: 'Ведущий', pack: demoPack, features: defaultFeatures })).json() as SessionInfo;
+    const friend = await (await request(`/api/rooms/${host.code}/join`, { name: 'Двухоконный' })).json() as SessionInfo;
+    const s1 = await openWs(host.code, friend.token);
+    const s2 = await openWs(host.code, friend.token);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    s1.close();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const state = await readState(host.code, host.token);
+    expect(state.players.find((p) => p.id === friend.playerId)?.connected).toBe(true);
+    s2.close();
+  });
+
+  it('передаёт роль ведущего в фазе ответа без потери игрока, его очков и возможности вынести вердикт', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const host = await (await request('/api/rooms', { name: 'Ведущий', pack: demoPack, features: defaultFeatures, settings: { ...defaultRoomSettings, falseStarts: false } })).json() as SessionInfo;
+      const p1 = await (await request(`/api/rooms/${host.code}/join`, { name: 'Алиса' })).json() as SessionInfo;
+      const p2 = await (await request(`/api/rooms/${host.code}/join`, { name: 'Борис' })).json() as SessionInfo;
+      await httpCommand(host.code, host, 'adjustScore', { playerId: p2.playerId, delta: 250 });
+      await httpCommand(host.code, host, 'start');
+      await httpCommand(host.code, host, 'select', { questionId: normalQuestionId() });
+      await httpCommand(host.code, host, 'openBuzz');
+      await httpCommand(host.code, p2, 'buzz');
+
+      const hostSocket = await openWs(host.code, host.token);
+      const p1Socket = await openWs(host.code, p1.token);
+      const p2Socket = await openWs(host.code, p2.token);
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      hostSocket.close();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+
+      vi.setSystemTime(Date.now() + 20_000);
+      const stub = workerExports.GameRoom.get(workerExports.GameRoom.idFromName(host.code));
+      await runDurableObjectAlarm(stub);
+
+      const state = await readState(host.code, p1.token);
+      expect(state.hostId).not.toBe(host.playerId);
+      const playerBoris = state.players.find((p) => p.id === p2.playerId);
+      expect(playerBoris, 'отвечающий игрок остался в составе').toBeDefined();
+      expect(playerBoris!.score).toBe(250);
+      expect(state.phase).toBe('answering');
+
+      const sessionsById: Record<string, SessionInfo> = { [p1.playerId]: p1, [p2.playerId]: p2 };
+      const newHostSession = sessionsById[state.hostId] ?? host;
+      const verdict = await httpCommand(host.code, newHostSession, 'verdict', { correct: true });
+      expect(verdict.response.status).toBe(200);
+      expect(verdict.data.state?.phase).toBe('answerReveal');
+      p1Socket.close(); p2Socket.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('серверный alarm сам двигает просроченное чтение и окно сигнала без команд хоста', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const host = await (await request('/api/rooms', { name: 'Ведущий', pack: demoPack, features: defaultFeatures, settings: { ...defaultRoomSettings, falseStarts: true, manualAdvance: true } })).json() as SessionInfo;
+      await request(`/api/rooms/${host.code}/join`, { name: 'Игрок' });
+      await request(`/api/rooms/${host.code}/join`, { name: 'Второй игрок' });
+      await httpCommand(host.code, host, 'start');
+      await httpCommand(host.code, host, 'select', { questionId: normalQuestionId() });
+      expect((await readState(host.code, host.token)).phase).toBe('reading');
+
+      const stub = workerExports.GameRoom.get(workerExports.GameRoom.idFromName(host.code));
+      vi.setSystemTime(Date.now() + 30_000);
+      await runDurableObjectAlarm(stub);
+      const afterReading = await readState(host.code, host.token);
+      expect(afterReading.phase, 'сервер сам открыл сигналы после чтения').toBe('buzzOpen');
+
+      vi.setSystemTime(Date.now() + 30_000);
+      await runDurableObjectAlarm(stub);
+      expect((await readState(host.code, host.token)).phase, 'сервер сам раскрыл ответ по таймеру сигнала').toBe('answerReveal');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

@@ -10,7 +10,7 @@ function context(): AudioContext | null {
 
 export async function primeGameAudio(): Promise<void> {
   const audio = context();
-  if (audio?.state === 'suspended') {
+  if (audio && audio.state !== 'running') {
     try { await audio.resume(); } catch { /* The next user gesture will retry. */ }
   }
 }
@@ -79,7 +79,7 @@ function playFart(audio: AudioContext): void {
 export async function playPrankSound(sound: PrankSound): Promise<boolean> {
   const audio = context();
   if (!audio) return false;
-  if (audio.state === 'suspended') {
+  if (audio.state !== 'running') {
     try { await audio.resume(); } catch { return false; }
   }
   if (audio.state !== 'running') return false;

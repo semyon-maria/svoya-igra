@@ -6,7 +6,7 @@ interface CommandBase {
 export type GameCommand =
   | (CommandBase & { type: 'start' })
   | (CommandBase & { type: 'select'; questionId: string })
-  | (CommandBase & { type: 'openBuzz' })
+  | (CommandBase & { type: 'openBuzz'; force?: boolean })
   | (CommandBase & { type: 'buzz'; receivedAt: number })
   | (CommandBase & { type: 'verdict'; correct: boolean })
   | (CommandBase & { type: 'submitAnswer'; value: string })

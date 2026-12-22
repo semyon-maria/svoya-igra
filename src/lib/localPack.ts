@@ -24,43 +24,67 @@ function allMedia(pack: GamePack): MediaRef[] {
     .flatMap((question) => [question.questionMedia, question.answerMedia].filter((media): media is MediaRef => Boolean(media)));
 }
 
-export async function saveLocalPack(pack: GamePack): Promise<boolean> {
+async function savePackByKey(key: string, pack: GamePack): Promise<boolean> {
   const db = await openDatabase();
   if (!db) return false;
-  const media: StoredPack['media'] = {};
-  for (const item of allMedia(pack)) {
-    if (!item.src.startsWith('blob:')) continue;
-    const response = await fetch(item.src);
-    media[item.id] = { blob: await response.blob(), kind: item.kind, mime: item.mime, ...(item.title ? { title: item.title } : {}) };
+  try {
+    const media: StoredPack['media'] = {};
+    for (const item of allMedia(pack)) {
+      if (!item.src.startsWith('blob:')) continue;
+      const response = await fetch(item.src);
+      media[item.id] = { blob: await response.blob(), kind: item.kind, mime: item.mime, ...(item.title ? { title: item.title } : {}) };
+    }
+    const storedPack = structuredClone(pack);
+    for (const item of allMedia(storedPack)) if (item.src.startsWith('blob:')) item.src = `indexeddb:${item.id}`;
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction(storeName, 'readwrite');
+      transaction.objectStore(storeName).put({ key, pack: storedPack, media } satisfies StoredPack);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error);
+    });
+    return true;
+  } finally {
+    db.close();
   }
-  const storedPack = structuredClone(pack);
-  for (const item of allMedia(storedPack)) if (item.src.startsWith('blob:')) item.src = `indexeddb:${item.id}`;
-  await new Promise<void>((resolve, reject) => {
-    const transaction = db.transaction(storeName, 'readwrite');
-    transaction.objectStore(storeName).put({ key: 'current', pack: storedPack, media } satisfies StoredPack);
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error);
-  });
-  db.close();
-  return true;
+}
+
+async function loadPackByKey(key: string): Promise<GamePack | null> {
+  const db = await openDatabase();
+  if (!db) return null;
+  try {
+    const record = await new Promise<StoredPack | undefined>((resolve, reject) => {
+      const request = db.transaction(storeName).objectStore(storeName).get(key);
+      request.onsuccess = () => resolve(request.result as StoredPack | undefined);
+      request.onerror = () => reject(request.error);
+    });
+    if (!record) return null;
+    const pack = structuredClone(record.pack);
+    for (const item of allMedia(pack)) {
+      const saved = record.media?.[item.id];
+      if (saved) item.src = URL.createObjectURL(saved.blob);
+    }
+    return pack;
+  } finally {
+    db.close();
+  }
+}
+
+// Библиотека на главной странице — отдельно от автосохраняемого черновика редактора.
+export async function saveLocalPack(pack: GamePack): Promise<boolean> {
+  return savePackByKey('current', pack);
 }
 
 export async function loadLocalPack(): Promise<GamePack | null> {
-  const db = await openDatabase();
-  if (!db) return null;
-  const record = await new Promise<StoredPack | undefined>((resolve, reject) => {
-    const request = db.transaction(storeName).objectStore(storeName).get('current');
-    request.onsuccess = () => resolve(request.result as StoredPack | undefined);
-    request.onerror = () => reject(request.error);
-  });
-  db.close();
-  if (!record) return null;
-  const pack = structuredClone(record.pack);
-  for (const item of allMedia(pack)) {
-    const saved = record.media[item.id];
-    if (saved) item.src = URL.createObjectURL(saved.blob);
-  }
-  return pack;
+  return loadPackByKey('current');
+}
+
+export async function saveEditorDraft(pack: GamePack): Promise<boolean> {
+  return savePackByKey('editor-draft', pack);
+}
+
+export async function loadEditorDraft(): Promise<GamePack | null> {
+  return (await loadPackByKey('editor-draft')) ?? loadPackByKey('current');
 }
 
 export async function exportLocalPack(pack: GamePack): Promise<void> {

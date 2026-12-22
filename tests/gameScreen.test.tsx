@@ -231,4 +231,41 @@ describe('Звуковой розыгрыш и справка', () => {
     fireEvent.keyDown(window, { key: '2' });
     expect(send).toHaveBeenCalledWith('verdict', { correct: true });
   });
+
+  it('не даёт ведущему закрыть choice клавишами 1 и 2 до выбора варианта, но работает после выбора и с кнопки', () => {
+    const send = vi.fn();
+    let state = started();
+    const target = state.pack.rounds[0]!.themes[0]!.questions[0]!;
+    target.kind = 'choice';
+    target.options = ['Раз', 'Два', 'Три', 'Четыре'];
+    target.answerText = 'Два';
+    state = applyCommand(state, { type: 'select', actorId: 'host', actionId: 'k-ch-select', questionId: target.id });
+    state.readingEndsAt = Date.now() - 1;
+    state = applyCommand(state, { type: 'openBuzz', actorId: 'host', actionId: 'k-ch-open' });
+    state = applyCommand(state, { type: 'buzz', actorId: 'friend', actionId: 'k-ch-buzz', receivedAt: Date.now() });
+
+    const view = renderGame(state, 'host', send);
+    fireEvent.keyDown(window, { key: '2' });
+    fireEvent.keyDown(window, { key: '1' });
+    expect(send).not.toHaveBeenCalledWith('verdict', expect.anything());
+    expect(screen.getByRole('button', { name: /Верно/ })).toBeDisabled();
+
+    state.buzz!.answer = 'Два';
+    view.rerender(<MemoryRouter><GamePage state={state} playerId="host" code="TEST42" status="online" send={send} sendBuzz={vi.fn()} buzzState="idle" /></MemoryRouter>);
+    expect(screen.getByRole('button', { name: /Верно/ })).toBeEnabled();
+    const wrongButton = screen.getByRole('button', { name: /Неверно/ });
+    wrongButton.focus();
+    fireEvent.keyDown(wrongButton, { key: '2' });
+    expect(send).toHaveBeenCalledWith('verdict', { correct: true });
+  });
+
+  it('даёт ведущему вручную открыть сигналы во время чтения', () => {
+    const send = vi.fn();
+    let state = started();
+    state = applyCommand(state, { type: 'select', actorId: 'host', actionId: 'manual-open-select', questionId: 'n-1-1-1' });
+    renderGame(state, 'host', send);
+    expect(state.phase).toBe('reading');
+    fireEvent.click(screen.getByRole('button', { name: /Открыть сигналы/ }));
+    expect(send).toHaveBeenCalledWith('openBuzz', { force: true });
+  });
 });

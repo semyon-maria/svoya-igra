@@ -1,6 +1,6 @@
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
-import { validatePack } from '../../shared/pack';
+import { describePackError, validatePack } from '../../shared/pack';
 import type { GamePack, MediaKind, MediaRef, QuestionKind } from '../../shared/types';
 
 type XmlNode = Record<string, unknown> | string | number;
@@ -71,6 +71,14 @@ export async function createSiqPackage(pack: GamePack): Promise<Uint8Array> {
   return zipSync(files, { level: 0 });
 }
 
+function validateWithMessage(candidate: unknown): GamePack {
+  try {
+    return validatePack(candidate);
+  } catch (reason) {
+    throw new Error(describePackError(candidate as GamePack, reason).message);
+  }
+}
+
 async function restoreMedia(pack: GamePack, files?: Record<string, Uint8Array>): Promise<GamePack> {
   for (const media of allMedia(pack)) {
     const filename = media.src.replace(/^\\|^\//, '').replaceAll('\\', '/');
@@ -85,9 +93,11 @@ async function restoreMedia(pack: GamePack, files?: Record<string, Uint8Array>):
       media.src = URL.createObjectURL(blob);
     } else if (files) {
       throw new Error(`В пакете не найден файл медиа «${media.title ?? filename}»`);
+    } else if (!/^(blob:|indexeddb:|https?:\/\/)/i.test(media.src)) {
+      throw new Error(`Медиафайл «${media.title ?? filename}» лежит отдельно от JSON — скачайте в редакторе архив .siq и импортируйте его целиком`);
     }
   }
-  return validatePack(pack);
+  return validateWithMessage(pack);
 }
 
 async function restoreSerializedPack(source: string, files?: Record<string, Uint8Array>): Promise<GamePack> {
@@ -97,7 +107,7 @@ async function restoreSerializedPack(source: string, files?: Record<string, Uint
   } catch {
     throw new Error('Не удалось прочитать сохранённые данные пакета');
   }
-  return restoreMedia(validatePack(value), files);
+  return restoreMedia(validateWithMessage(value), files);
 }
 
 function list<T>(value: T | T[] | undefined | null): T[] {
@@ -180,10 +190,11 @@ export async function importSiq(data: Uint8Array): Promise<GamePack> {
       const round = object(roundValue);
       const roundName = String(round.name ?? `Раунд ${roundIndex + 1}`);
       const themes = list(object(round.themes).theme as XmlNode | XmlNode[] | undefined);
+      const isFinalRound = /финал/i.test(roundName);
       return {
         id: crypto.randomUUID(),
         title: roundName,
-        kind: /финал/i.test(roundName) ? 'final' as const : 'standard' as const,
+        kind: isFinalRound ? 'final' as const : 'standard' as const,
         themes: themes.map((themeValue, themeIndex) => {
           const theme = object(themeValue);
           const questions = list(object(theme.questions).question as XmlNode | XmlNode[] | undefined);
@@ -197,10 +208,11 @@ export async function importSiq(data: Uint8Array): Promise<GamePack> {
               const mediaAtom = atoms.find((atom) => atomKind(object(atom).type));
               const answerMediaNode = object(question.answerMedia).atom ?? object(question.answerMedia);
               const rawKind = String(question.type ?? question.typeName ?? '').toLowerCase();
-              const kind: QuestionKind = rawKind.includes('auction') || rawKind.includes('аукцион') ? 'auction' : rawKind.includes('cat') || rawKind.includes('кот') ? 'cat' : 'normal';
+              const parsedKind: QuestionKind = rawKind.includes('auction') || rawKind.includes('аукцион') ? 'auction' : rawKind.includes('cat') || rawKind.includes('кот') ? 'cat' : 'normal';
+              const kind: QuestionKind = isFinalRound ? 'normal' : parsedKind;
               return {
                 id: crypto.randomUUID(), kind,
-                price: Math.max(1, Number(question.price) || (questionIndex + 1) * 100),
+                price: Math.max(1, Math.round(Number(question.price) || (questionIndex + 1) * 100)),
                 questionText: questionText || (mediaAtom ? 'Медиавопрос' : 'Вопрос без текста'),
                 questionMedia: makeMedia(mediaAtom, files),
                 answerText: answerText(question.right),
@@ -213,7 +225,7 @@ export async function importSiq(data: Uint8Array): Promise<GamePack> {
       };
     }),
   };
-  return validatePack(pack);
+  return validateWithMessage(pack);
 }
 
 

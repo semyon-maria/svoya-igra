@@ -282,3 +282,133 @@ describe('RoomClient', () => {
     client.close();
   });
 });
+
+describe('RoomClient: устойчивость к сетевым сбоям', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  function setup() {
+    const sockets: FakeWebSocket[] = [];
+    const client = new RoomClient(
+      { code: 'ABC234', roomId: 'room', token: 'secret-token-123', playerId: 'me' },
+      (url) => { const socket = new FakeWebSocket(url); sockets.push(socket); return socket as unknown as WebSocket; },
+    );
+    return { client, sockets };
+  }
+
+  it('не ставит чужую блокировку, сбрасывает свой сигнал при чужом ответе и уходе окна', () => {
+    const { client, sockets } = setup();
+    const states: string[] = [];
+    client.onBuzzState((state) => states.push(state));
+    client.connect();
+    sockets[0]!.open();
+
+    client.sendBuzz();
+    sockets[0]!.message({ type: 'event', name: 'buzzLocked', revision: 1, payload: { playerId: 'other' } });
+    expect(states).toEqual(['pending']);
+
+    const otherAnswering = createGame(demoPack, ['me', 'other'], defaultFeatures, 1);
+    otherAnswering.phase = 'answering';
+    otherAnswering.buzz = { playerId: 'other', receivedAt: Date.now() };
+    sockets[0]!.message({ type: 'snapshot', revision: 1, serverNow: Date.now(), state: otherAnswering });
+    expect(states).toEqual(['pending', 'idle']);
+
+    const board = createGame(demoPack, ['me', 'other'], defaultFeatures, 1);
+    board.phase = 'buzzOpen';
+    board.revision = 2;
+    sockets[0]!.message({ type: 'snapshot', revision: 2, serverNow: Date.now(), state: board });
+    client.sendBuzz();
+    expect(states.at(-1)).toBe('pending');
+    board.phase = 'answering';
+    board.buzz = { playerId: 'other', receivedAt: Date.now() };
+    // Снимок даже той же ревизии закрывает окно сигнала для нашего pending.
+    sockets[0]!.message({ type: 'snapshot', revision: 2, serverNow: Date.now(), state: board });
+    expect(states.at(-1)).toBe('idle');
+    client.close();
+  });
+
+  it('не сдвигает серверные часы от снимка старой или той же ревизии', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    const { client, sockets } = setup();
+    client.connect();
+    sockets[0]!.open();
+    const state = createGame(demoPack, ['me', 'other'], defaultFeatures, 1);
+
+    sockets[0]!.message({ type: 'snapshot', revision: 5, serverNow: 7_000, state });
+    expect(client.serverNow()).toBe(7_000);
+    sockets[0]!.message({ type: 'snapshot', revision: 5, serverNow: 999_000, state });
+    sockets[0]!.message({ type: 'snapshot', revision: 2, serverNow: 999_000, state });
+    expect(client.serverNow()).toBe(7_000);
+    client.close();
+  });
+
+  it('досылает неподтверждённую команду в молчащий сокет по HTTP с тем же actionId', async () => {
+    vi.useFakeTimers();
+    const state = createGame(demoPack, ['me', 'other'], defaultFeatures, 1);
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ ok: true, revision: 1, serverNow: Date.now(), state }) }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { client, sockets } = setup();
+    client.connect();
+    sockets[0]!.open();
+
+    client.send('pause', undefined, 'same-action-777');
+    expect(sockets[0]!.sent.some((raw) => raw.includes('same-action-777'))).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/command'), expect.anything());
+
+    await vi.advanceTimersByTimeAsync(2_100);
+    const posts = fetchMock.mock.calls.filter(([input, init]) => String(input).includes('/command') && init?.method === 'POST');
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(String(posts[0]![1]?.body)).actionId).toBe('same-action-777');
+    client.close();
+  });
+
+  it('при 401 в HTTPS-режиме останавливает опрос и один раз сообщает об истёкшей сессии', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () => ({ ok: false, status: 401, json: async () => ({ error: 'Сессия истекла' }) }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { client } = setup();
+    const codes: string[] = [];
+    const statuses: string[] = [];
+    client.onEvent((event) => { if (event.type === 'error') codes.push(event.code ?? ''); });
+    client.onStatus((status) => statuses.push(status));
+
+    client.connect();
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(codes).toEqual(['unauthorized']);
+    expect(statuses.at(-1)).toBe('offline');
+    const countAt401 = fetchMock.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fetchMock.mock.calls.length).toBe(countAt401);
+    client.close();
+  });
+
+  it('возвращается с HTTPS-опроса обратно на живой WebSocket', async () => {
+    vi.useFakeTimers();
+    const state = createGame(demoPack, ['me', 'other'], defaultFeatures, 1);
+    state.revision = 1;
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ revision: 1, serverNow: Date.now(), state }) }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { client, sockets } = setup();
+    client.connect();
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/state'), expect.anything());
+
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(sockets.length).toBeGreaterThanOrEqual(2);
+    const liveSocket = sockets.at(-1)!;
+    liveSocket.open();
+    const nextState = { ...state, revision: 2 };
+    liveSocket.message({ type: 'snapshot', revision: 2, serverNow: Date.now(), state: nextState });
+
+    fetchMock.mockClear();
+    client.send('pause', undefined, 'back-on-ws');
+    expect(liveSocket.sent.some((raw) => raw.includes('back-on-ws'))).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    const posts = fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST');
+    expect(posts).toHaveLength(0);
+    client.close();
+  });
+});

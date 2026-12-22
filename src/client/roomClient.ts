@@ -18,30 +18,43 @@ interface HttpSnapshot {
   serverNow: number;
   state: GameState;
   error?: string;
+  code?: string;
 }
 
 const CONNECT_TIMEOUT_MS = 8_000;
 const SOCKET_SILENCE_TIMEOUT_MS = 12_000;
 const HTTP_TIMEOUT_MS = 8_000;
 const POLL_INTERVAL_MS = 1_500;
+const COMMAND_ACK_MS = 2_000;
+const WS_PROBE_INTERVAL_MS = 15_000;
+const PING_INTERVAL_MS = 5_000;
 
 export class RoomClient {
   private socket: WebSocket | null = null;
   private revision = 0;
   private state: GameState | null = null;
   private intentionallyClosed = false;
+  private sessionInvalid = false;
+  private notFoundCount = 0;
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private wsProbeTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private monitorTimer: ReturnType<typeof setInterval> | null = null;
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingBuzzTimer: ReturnType<typeof setTimeout> | null = null;
   private pollInFlight = false;
   private readonly activeRequests = new Set<AbortController>();
+  private readonly pendingCommands = new Map<string, { timer: ReturnType<typeof setTimeout>; type: string; payload?: Record<string, unknown> }>();
   private usingFallback = false;
+  private listenersAttached = false;
   private connectionStartedAt = 0;
+  private openedAt = 0;
   private lastActivityAt = 0;
   private currentStatus: ConnectionStatus = 'offline';
   private pendingActionId: string | null = null;
+  private lastBuzzState: BuzzState = 'idle';
+  private bestRtt = Infinity;
   private readonly snapshotListeners = new Set<(state: GameState) => void>();
   private readonly eventListeners = new Set<(event: ServerEvent) => void>();
   private readonly statusListeners = new Set<(status: ConnectionStatus) => void>();
@@ -57,84 +70,75 @@ export class RoomClient {
   }
 
   connect(): void {
-    if (this.intentionallyClosed) return;
+    if (this.intentionallyClosed || this.sessionInvalid) return;
+    this.attachNetworkListeners();
     if (this.usingFallback) {
-      void this.poll();
+      if (!this.pollTimer && !this.pollInFlight) void this.poll();
+      this.scheduleWsProbe(2_000);
       return;
     }
-    this.emitStatus(this.reconnectAttempts ? 'reconnecting' : 'connecting');
-    const url = roomWebSocketUrl(this.session.code, this.session.token);
-    const socket = this.socketFactory(url);
-    this.socket = socket;
-    this.connectionStartedAt = Date.now();
-    this.lastActivityAt = Date.now();
-    socket.onopen = () => {
-      if (this.socket !== socket) return;
-      this.lastActivityAt = Date.now();
-      this.reconnectAttempts = 0;
-      this.emitStatus('online');
-      this.pingTimer = setInterval(() => this.send('ping', { sentAt: Date.now() }), 5000);
-    };
-    socket.onmessage = (event) => {
-      if (this.socket !== socket) return;
-      this.lastActivityAt = Date.now();
-      try {
-        this.receive(JSON.parse(String(event.data)) as ServerEvent);
-      } catch {
-        this.emitError('Сервер вернул нечитаемое сообщение');
-      }
-    };
-    socket.onerror = () => {
-      if (this.socket !== socket) return;
-      this.lastActivityAt = Date.now();
-      socket.close();
-    };
-    socket.onclose = () => this.handleSocketClose(socket);
-    this.monitorTimer = setInterval(() => {
-      if (this.socket !== socket || this.usingFallback) return;
-      const now = Date.now();
-      const connectionStalled = socket.readyState === 0 && now - this.connectionStartedAt >= CONNECT_TIMEOUT_MS;
-      const connectionSilent = socket.readyState === 1 && now - this.lastActivityAt >= SOCKET_SILENCE_TIMEOUT_MS;
-      const closingStalled = (socket.readyState === 2 || socket.readyState === 3) && now - this.lastActivityAt >= 2_000;
-      if (connectionStalled || connectionSilent || closingStalled) this.activateFallback();
-    }, 1000);
+    if (this.socket && (this.socket.readyState === 0 || this.socket.readyState === 1)) return;
+    this.openSocket();
   }
 
   send(type: string, payload?: Record<string, unknown>, actionId = crypto.randomUUID()): string {
-    if (this.usingFallback) {
+    if (this.intentionallyClosed || this.sessionInvalid) return actionId;
+    if (type === 'ping') {
+      this.sendPing();
+      return actionId;
+    }
+    if (this.usingFallback || !this.socket || this.socket.readyState !== 1) {
       void this.sendOverHttp(actionId, type, payload);
       return actionId;
     }
-    if (!this.socket || this.socket.readyState !== 1) {
+    try {
+      this.socket.send(JSON.stringify({
+        roomId: this.session.roomId,
+        sessionToken: this.session.token,
+        actionId,
+        expectedRevision: this.revision,
+        type,
+        ...(payload ? { payload } : {}),
+      }));
+    } catch {
       void this.sendOverHttp(actionId, type, payload);
       return actionId;
     }
-    this.socket.send(JSON.stringify({
-      roomId: this.session.roomId,
-      sessionToken: this.session.token,
-      actionId,
-      expectedRevision: this.revision,
-      type,
-      ...(payload ? { payload } : {}),
-    }));
+    this.clearPendingCommand(actionId);
+    const timer = setTimeout(() => {
+      this.pendingCommands.delete(actionId);
+      void this.sendOverHttp(actionId, type, payload, { silent: true });
+    }, COMMAND_ACK_MS);
+    this.pendingCommands.set(actionId, { timer, type, ...(payload ? { payload } : {}) });
     return actionId;
   }
 
   sendBuzz(): void {
-    if (this.pendingActionId) return;
+    if (this.pendingActionId || this.intentionallyClosed || this.sessionInvalid) return;
     this.emitBuzz('pending');
     this.pendingActionId = this.send('buzz');
+    this.pendingBuzzTimer = setTimeout(() => {
+      if (!this.pendingActionId) return;
+      this.pendingActionId = null;
+      this.pendingBuzzTimer = null;
+      this.emitBuzz('idle');
+      if (!this.usingFallback) void this.fetchStateOnce();
+    }, 6_000);
   }
 
   close(): void {
     this.intentionallyClosed = true;
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-    if (this.pollTimer) clearTimeout(this.pollTimer);
-    this.clearSocketTimers();
+    this.stopTimers();
+    this.clearPendingBuzz();
+    this.clearAllPendingCommands();
     this.activeRequests.forEach((controller) => controller.abort());
     this.activeRequests.clear();
-    this.socket?.close();
-    this.socket = null;
+    if (this.socket) {
+      this.socket.onclose = null;
+      try { this.socket.close(); } catch { /* Уже закрыт. */ }
+      this.socket = null;
+    }
+    this.detachNetworkListeners();
     this.emitStatus('offline');
   }
 
@@ -169,33 +173,170 @@ export class RoomClient {
     return Date.now() + this.clockOffset;
   }
 
+  private readonly handleOnline = () => {
+    if (this.intentionallyClosed || this.sessionInvalid) return;
+    this.reconnectAttempts = 0;
+    if (this.usingFallback) {
+      if (!this.pollTimer && !this.pollInFlight) void this.poll();
+      if (!this.socket || this.socket.readyState !== 1) {
+        this.scheduleWsProbe(200);
+      }
+    } else if (!this.socket || this.socket.readyState !== 1) {
+      if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+      this.openSocket();
+    } else {
+      this.sendPing();
+    }
+  };
+
+  private readonly handleVisibility = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') this.handleOnline();
+  };
+
+  private attachNetworkListeners(): void {
+    if (this.listenersAttached || typeof window === 'undefined') return;
+    window.addEventListener('online', this.handleOnline);
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.handleVisibility);
+    this.listenersAttached = true;
+  }
+
+  private detachNetworkListeners(): void {
+    if (!this.listenersAttached || typeof window === 'undefined') return;
+    window.removeEventListener('online', this.handleOnline);
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.handleVisibility);
+    this.listenersAttached = false;
+  }
+
+  private openSocket(): void {
+    if (this.intentionallyClosed || this.sessionInvalid) return;
+    if (this.socket) {
+      const previous = this.socket;
+      previous.onclose = null;
+      try { previous.close(); } catch { /* Уже закрыт. */ }
+      this.socket = null;
+    }
+    this.clearSocketTimers();
+    this.emitStatus(this.reconnectAttempts > 0 ? 'reconnecting' : this.usingFallback ? 'reconnecting' : 'connecting');
+    const url = roomWebSocketUrl(this.session.code, this.session.token);
+    const socket = this.socketFactory(url);
+    this.socket = socket;
+    this.connectionStartedAt = Date.now();
+    this.lastActivityAt = Date.now();
+    let receivedSnapshot = false;
+
+    socket.onopen = () => {
+      if (this.socket !== socket || this.intentionallyClosed) return;
+      this.lastActivityAt = Date.now();
+      this.openedAt = Date.now();
+      this.emitStatus('online');
+      this.pingTimer = setInterval(() => this.sendPing(), PING_INTERVAL_MS);
+    };
+    socket.onmessage = (event) => {
+      if (this.socket !== socket || this.intentionallyClosed) return;
+      this.lastActivityAt = Date.now();
+      try {
+        const parsed = JSON.parse(String(event.data)) as ServerEvent;
+        if (parsed.type === 'snapshot') receivedSnapshot = true;
+        this.receive(parsed, true);
+        if (receivedSnapshot) this.reconnectAttempts = 0;
+      } catch {
+        // Повреждённое сообщение игнорируем, монитор тишины отследит мёртвый канал.
+      }
+    };
+    socket.onerror = () => {
+      if (this.socket !== socket) return;
+      try { socket.close(); } catch { /* Игнорируем. */ }
+    };
+    socket.onclose = () => this.handleSocketClose(socket);
+    this.monitorTimer = setInterval(() => {
+      if (this.socket !== socket || this.intentionallyClosed || this.sessionInvalid) return;
+      const now = Date.now();
+      if (socket.readyState === 1 && this.openedAt && now - this.openedAt > 10_000) this.reconnectAttempts = 0;
+      const connectionStalled = socket.readyState === 0 && now - this.connectionStartedAt >= CONNECT_TIMEOUT_MS;
+      const connectionSilent = socket.readyState === 1 && now - this.lastActivityAt >= SOCKET_SILENCE_TIMEOUT_MS;
+      const closingStalled = (socket.readyState === 2 || socket.readyState === 3) && now - this.lastActivityAt >= 2_000;
+      if (!connectionStalled && !connectionSilent && !closingStalled) return;
+
+      if (this.usingFallback) {
+        socket.onclose = null;
+        try { socket.close(); } catch { /* Уже закрыт. */ }
+        if (this.socket === socket) this.socket = null;
+        this.clearSocketTimers();
+        this.scheduleWsProbe(WS_PROBE_INTERVAL_MS);
+        return;
+      }
+      this.activateFallback();
+    }, 1_000);
+  }
+
+  private sendPing(): void {
+    if (!this.socket || this.socket.readyState !== 1 || this.intentionallyClosed || this.sessionInvalid) return;
+    try {
+      this.socket.send(JSON.stringify({
+        roomId: this.session.roomId,
+        sessionToken: this.session.token,
+        actionId: crypto.randomUUID(),
+        expectedRevision: this.revision,
+        type: 'ping',
+        payload: { sentAt: Date.now() },
+      }));
+    } catch { /* Следующий монитор обнаружит сбой. */ }
+  }
+
   private handleSocketClose(socket: WebSocket): void {
-    if (this.socket !== socket || this.usingFallback) return;
+    if (this.socket !== socket || this.intentionallyClosed) return;
     this.clearSocketTimers();
     this.socket = null;
-    if (this.intentionallyClosed) {
+    if (this.sessionInvalid) {
       this.emitStatus('offline');
       return;
     }
+    if (this.usingFallback) {
+      // Фоновый пробник WebSocket неудачен — HTTPS polling продолжает работать.
+      this.scheduleWsProbe(WS_PROBE_INTERVAL_MS);
+      return;
+    }
+    if (this.openedAt && Date.now() - this.openedAt > 10_000) this.reconnectAttempts = 0;
     this.reconnectAttempts += 1;
+    this.flushPendingOverHttp();
     this.emitStatus('reconnecting');
     if (this.reconnectAttempts >= 2) {
       this.activateFallback();
       return;
     }
-    this.reconnectTimer = setTimeout(() => this.connect(), 250);
+    const delay = Math.min(8_000, 300 * 2 ** Math.min(this.reconnectAttempts - 1, 4)) * (0.7 + Math.random() * 0.6);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (!this.intentionallyClosed && !this.usingFallback && !this.sessionInvalid) this.openSocket();
+    }, delay);
+  }
+
+  private scheduleWsProbe(delay = WS_PROBE_INTERVAL_MS): void {
+    if (this.intentionallyClosed || this.sessionInvalid) return;
+    if (this.wsProbeTimer) clearTimeout(this.wsProbeTimer);
+    this.wsProbeTimer = setTimeout(() => {
+      this.wsProbeTimer = null;
+      if (this.intentionallyClosed || this.sessionInvalid || !this.usingFallback) return;
+      if (this.socket && (this.socket.readyState === 0 || this.socket.readyState === 1)) return;
+      this.openSocket();
+    }, delay);
   }
 
   private activateFallback(): void {
-    if (this.usingFallback || this.intentionallyClosed) return;
+    if (this.usingFallback || this.intentionallyClosed || this.sessionInvalid) return;
     this.usingFallback = true;
-    this.reconnectAttempts = 0;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
     this.clearSocketTimers();
-    this.socket?.close();
-    this.socket = null;
+    if (this.socket) {
+      this.socket.onclose = null;
+      try { this.socket.close(); } catch { /* Уже закрыт. */ }
+      this.socket = null;
+    }
     this.emitStatus('reconnecting');
     void this.poll();
+    this.scheduleWsProbe(WS_PROBE_INTERVAL_MS);
   }
 
   private clearSocketTimers(): void {
@@ -205,32 +346,99 @@ export class RoomClient {
     this.monitorTimer = null;
   }
 
+  private stopTimers(): void {
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    if (this.wsProbeTimer) clearTimeout(this.wsProbeTimer);
+    if (this.pollTimer) clearTimeout(this.pollTimer);
+    if (this.pendingBuzzTimer) clearTimeout(this.pendingBuzzTimer);
+    this.reconnectTimer = null;
+    this.wsProbeTimer = null;
+    this.pollTimer = null;
+    this.pendingBuzzTimer = null;
+    this.clearSocketTimers();
+  }
+
   private async poll(): Promise<void> {
     if (this.pollTimer) {
       clearTimeout(this.pollTimer);
       this.pollTimer = null;
     }
-    if (!this.usingFallback || this.intentionallyClosed || this.pollInFlight) return;
+    if (!this.usingFallback || this.intentionallyClosed || this.sessionInvalid || this.pollInFlight) return;
     this.pollInFlight = true;
     try {
       const { response, data } = await this.request(`/api/rooms/${this.session.code}/state`, {
         headers: { 'x-session-token': this.session.token },
       });
-      if (this.intentionallyClosed) return;
-      if (!response.ok) throw new Error(data.error ?? 'Не удалось обновить комнату');
-      this.receive({ type: 'snapshot', revision: data.revision, serverNow: data.serverNow, state: data.state });
+      if (this.intentionallyClosed || this.sessionInvalid) return;
+      if (response.status === 401 || response.status === 403) {
+        this.handleSessionInvalid(data.error ?? 'Сессия истекла. Войдите в комнату заново.');
+        return;
+      }
+      if (response.status === 404) {
+        this.notFoundCount += 1;
+        if (this.notFoundCount >= 3) {
+          this.handleSessionInvalid('Комната больше не существует или была закрыта.');
+          return;
+        }
+      } else {
+        this.notFoundCount = 0;
+      }
+      if (!response.ok || typeof data.revision !== 'number' || !data.state) {
+        throw new Error(data.error ?? 'Не удалось обновить комнату');
+      }
+      this.receive({ type: 'snapshot', revision: data.revision, serverNow: data.serverNow, state: data.state }, false);
       this.emitStatus('online');
     } catch {
-      if (this.usingFallback && !this.intentionallyClosed) this.emitStatus('reconnecting');
+      if (this.usingFallback && !this.intentionallyClosed && !this.sessionInvalid) this.emitStatus('reconnecting');
     } finally {
       this.pollInFlight = false;
-      if (this.usingFallback && !this.intentionallyClosed) {
+      if (this.usingFallback && !this.intentionallyClosed && !this.sessionInvalid) {
         this.pollTimer = setTimeout(() => void this.poll(), POLL_INTERVAL_MS);
       }
     }
   }
 
-  private async sendOverHttp(actionId: string, type: string, payload?: Record<string, unknown>): Promise<void> {
+  private async fetchStateOnce(): Promise<void> {
+    if (this.intentionallyClosed || this.sessionInvalid) return;
+    try {
+      const { response, data } = await this.request(`/api/rooms/${this.session.code}/state`, {
+        headers: { 'x-session-token': this.session.token },
+      });
+      if (this.intentionallyClosed || this.sessionInvalid || !response.ok) return;
+      if (typeof data.revision === 'number' && data.state) {
+        this.receive({ type: 'snapshot', revision: data.revision, serverNow: data.serverNow, state: data.state }, false);
+      }
+    } catch { /* Следующий цикл опроса повторит. */ }
+  }
+
+  private flushPendingOverHttp(): void {
+    const entries = [...this.pendingCommands.entries()];
+    this.clearAllPendingCommands();
+    for (const [actionId, entry] of entries) {
+      void this.sendOverHttp(actionId, entry.type, entry.payload, { silent: true });
+    }
+  }
+
+  private clearPendingCommand(actionId: string): void {
+    const entry = this.pendingCommands.get(actionId);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    this.pendingCommands.delete(actionId);
+  }
+
+  private clearAllPendingCommands(): void {
+    for (const entry of this.pendingCommands.values()) clearTimeout(entry.timer);
+    this.pendingCommands.clear();
+  }
+
+  private clearPendingBuzz(): void {
+    if (this.pendingBuzzTimer) clearTimeout(this.pendingBuzzTimer);
+    this.pendingBuzzTimer = null;
+    this.pendingActionId = null;
+  }
+
+  private async sendOverHttp(actionId: string, type: string, payload?: Record<string, unknown>, opts?: { silent?: boolean }): Promise<void> {
+    this.clearPendingCommand(actionId);
     try {
       const { response, data } = await this.request(`/api/rooms/${this.session.code}/command`, {
         method: 'POST',
@@ -244,18 +452,28 @@ export class RoomClient {
           ...(payload ? { payload } : {}),
         }),
       });
-      if (this.intentionallyClosed) return;
+      if (this.intentionallyClosed || this.sessionInvalid) return;
       if (!response.ok) {
-        this.emitError(data.error ?? 'Команда не принята сервером', actionId);
+        if (response.status === 401 || data.code === 'unauthorized') {
+          this.handleSessionInvalid(data.error ?? 'Сессия истекла. Войдите в комнату заново.');
+          return;
+        }
+        if (data.code !== 'cooldown') this.emitError(data.error ?? 'Команда не принята сервером', actionId);
         return;
       }
-      this.receive({ type: 'snapshot', revision: data.revision, serverNow: data.serverNow, state: data.state });
+      if (typeof data.revision === 'number' && data.state) {
+        this.receive({ type: 'snapshot', revision: data.revision, serverNow: data.serverNow, state: data.state }, false);
+      }
       this.emitStatus('online');
     } catch {
-      if (this.intentionallyClosed) return;
-      this.emitStatus('reconnecting');
-      this.emitError('Результат команды неизвестен. Обновляем состояние игры.', actionId);
-      void this.poll();
+      if (this.intentionallyClosed || this.sessionInvalid) return;
+      if (this.usingFallback) {
+        this.emitStatus('reconnecting');
+        void this.poll();
+      } else {
+        if (!opts?.silent) this.emitError('Команда не отправлена — проверьте связь и повторите', actionId);
+        void this.fetchStateOnce();
+      }
     }
   }
 
@@ -265,39 +483,124 @@ export class RoomClient {
     this.activeRequests.add(controller);
     try {
       const response = await fetch(apiUrl(path), { ...init, signal: controller.signal });
-      const data = await response.json() as HttpSnapshot;
-      return { response, data };
+      let data: HttpSnapshot = { revision: 0, serverNow: Date.now(), state: null as unknown as GameState };
+      try {
+        data = await response.json() as HttpSnapshot;
+      } catch {
+        data.error = 'Сервер вернул нечитаемый ответ';
+      }
+      return { response, data: data && typeof data === 'object' ? data : { revision: 0, serverNow: Date.now(), state: null as unknown as GameState } };
     } finally {
       clearTimeout(timeout);
       this.activeRequests.delete(controller);
     }
   }
 
-  private receive(event: ServerEvent): void {
+  private receive(event: ServerEvent, fromWs: boolean): void {
     if (event.type === 'snapshot') {
+      if (fromWs && this.usingFallback) {
+        // Получили живой снимок по WebSocket — возвращаемся на основной канал.
+        this.usingFallback = false;
+        if (this.pollTimer) clearTimeout(this.pollTimer);
+        this.pollTimer = null;
+        if (this.wsProbeTimer) clearTimeout(this.wsProbeTimer);
+        this.wsProbeTimer = null;
+        this.reconnectAttempts = 0;
+        this.emitStatus('online');
+      }
+
+      // Сверяем сигнал до проверки ревизии, чтобы таймаут/дедуп не оставлял кнопку в вечном pending или чужом locked.
+      const mineAnswering = event.state.phase === 'answering' && event.state.buzz?.playerId === this.session.playerId;
+      if (mineAnswering) {
+        this.clearPendingBuzz();
+        this.emitBuzz('locked');
+      } else if (this.pendingActionId) {
+        const windowClosed = event.state.phase !== 'buzzOpen' && event.state.phase !== 'reading';
+        const someoneElseAnswering = Boolean(event.state.buzz && event.state.buzz.playerId !== this.session.playerId);
+        if (windowClosed || someoneElseAnswering) {
+          this.clearPendingBuzz();
+          this.emitBuzz('idle');
+        }
+      } else {
+        this.emitBuzz('idle');
+      }
+
+      if (event.revision < this.revision || (this.state && event.revision === this.revision)) return;
       this.clockOffset = (Number.isFinite(event.serverNow) ? event.serverNow : Date.now()) - Date.now();
       this.clockListeners.forEach((listener) => listener(this.clockOffset));
-      if (event.revision < this.revision || (this.state && event.revision === this.revision)) return;
       this.revision = event.revision;
       this.state = event.state;
       this.snapshotListeners.forEach((listener) => listener(event.state));
-      if (event.state.phase === 'answering' && event.state.buzz?.playerId === this.session.playerId) {
-        if (this.pendingActionId) this.emitBuzz('locked');
-      } else if (this.pendingActionId) {
-        this.pendingActionId = null;
+      return;
+    }
+
+    if (event.type === 'pong') {
+      if (typeof event.serverNow === 'number' && event.serverNow > 0) {
+        const now = Date.now();
+        const rtt = Math.max(0, now - event.sentAt);
+        if (rtt < 2_000) {
+          this.bestRtt = Math.min(this.bestRtt * 1.02, rtt);
+          if (rtt <= this.bestRtt * 1.6 + 80) {
+            const sample = event.serverNow + rtt / 2 - now;
+            const nextOffset = Math.round(this.clockOffset * 0.65 + sample * 0.35);
+            if (Math.abs(nextOffset - this.clockOffset) >= 25) {
+              this.clockOffset = nextOffset;
+              this.clockListeners.forEach((listener) => listener(this.clockOffset));
+            }
+          }
+        }
+      }
+      return;
+    }
+
+    if (event.type === 'event') {
+      if (event.name === 'buzzLocked') {
+        const lockedId = typeof event.payload?.playerId === 'string' ? event.payload.playerId : undefined;
+        if (!lockedId || lockedId === this.session.playerId) {
+          this.clearPendingBuzz();
+          this.emitBuzz('locked');
+        }
+      }
+      this.eventListeners.forEach((listener) => listener(event));
+      return;
+    }
+
+    if (event.type === 'error') {
+      if (event.actionId) this.clearPendingCommand(event.actionId);
+      if (event.code === 'unauthorized') {
+        this.handleSessionInvalid(event.message);
+        return;
+      }
+      if (event.actionId && event.actionId === this.pendingActionId) {
+        this.clearPendingBuzz();
         this.emitBuzz('idle');
       }
-    } else if (event.type === 'event') {
-      if (event.name === 'buzzLocked') this.emitBuzz('locked');
-    } else if (event.type === 'error') {
-      this.emitError(event.message, event.actionId);
+      this.eventListeners.forEach((listener) => listener(event));
     }
-    this.eventListeners.forEach((listener) => listener(event));
+  }
+
+  private handleSessionInvalid(message: string): void {
+    if (this.sessionInvalid || this.intentionallyClosed) return;
+    this.sessionInvalid = true;
+    this.stopTimers();
+    this.clearAllPendingCommands();
+    this.activeRequests.forEach((controller) => controller.abort());
+    this.activeRequests.clear();
+    if (this.socket) {
+      this.socket.onclose = null;
+      try { this.socket.close(); } catch { /* Уже закрыт. */ }
+      this.socket = null;
+    }
+    this.usingFallback = false;
+    this.clearPendingBuzz();
+    this.emitBuzz('idle');
+    this.emitStatus('offline');
+    this.eventListeners.forEach((listener) => listener({ type: 'error', code: 'unauthorized', message }));
   }
 
   private emitError(message: string, actionId?: string): void {
     if (actionId && actionId === this.pendingActionId) {
-      this.pendingActionId = null;
+      this.clearPendingBuzz();
       this.emitBuzz('idle');
     }
     this.eventListeners.forEach((listener) => listener({ type: 'error', actionId, code: 'client', message }));
@@ -310,6 +613,8 @@ export class RoomClient {
   }
 
   private emitBuzz(state: BuzzState): void {
+    if (this.lastBuzzState === state) return;
+    this.lastBuzzState = state;
     this.buzzListeners.forEach((listener) => listener(state));
   }
 }

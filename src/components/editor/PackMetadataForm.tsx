@@ -15,7 +15,7 @@ export function PackMetadataForm({ pack, onChange }: { pack: GamePack; onChange:
       <label>Язык<select value={metadata.language} onChange={(event) => update({ language: event.target.value })}><option>Русский</option><option>English</option><option>Другой</option></select></label>
       <label>Сложность<select value={metadata.difficulty} onChange={(event) => update({ difficulty: Number(event.target.value) })}>{Array.from({ length: 10 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1} / 10</option>)}</select></label>
       <label>Возраст<select value={metadata.restriction} onChange={(event) => update({ restriction: event.target.value })}><option>0+</option><option>6+</option><option>12+</option><option>16+</option><option>18+</option></select></label>
-      <label className="metadata-wide">Теги <small>через запятую</small><input value={metadata.tags.join(', ')} placeholder="кино, история, для компании" onChange={(event) => update({ tags: event.target.value.split(',').map((tag) => tag.trim()).filter(Boolean).slice(0, 20) })} /></label>
+      <label className="metadata-wide">Теги <small>через запятую, до 20 тегов по 40 символов</small><input value={metadata.tags.join(', ')} maxLength={1000} placeholder="кино, история, для компании" onChange={(event) => update({ tags: event.target.value.split(',').map((tag) => tag.trim().slice(0, 40)).filter(Boolean).slice(0, 20) })} /></label>
       <label className="metadata-reviewed"><input type="checkbox" checked={metadata.reviewed} onChange={(event) => update({ reviewed: event.target.checked })} /><span>Пакет проверен и готов к игре</span></label>
     </div>
   </details>;
