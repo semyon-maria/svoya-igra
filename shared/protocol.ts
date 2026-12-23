@@ -66,6 +66,7 @@ export type JoinInput = z.infer<typeof joinSchema>;
 export type ServerEvent =
   | { type: 'snapshot'; revision: number; serverNow: number; state: GameState }
   | { type: 'event'; revision: number; name: string; payload?: Record<string, unknown> }
+  | { type: 'commandAck'; actionId: string }
   | { type: 'pong'; sentAt: number; serverNow?: number }
   | { type: 'error'; actionId?: string; code: string; message: string };
 

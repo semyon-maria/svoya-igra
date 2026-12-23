@@ -411,8 +411,8 @@ export class GameRoom extends DurableObject {
     if (presenceChanged || now - this.lastHeartbeatSaveAt >= 5_000) {
       this.lastHeartbeatSaveAt = now;
       await this.save();
+      await this.scheduleAlarms();
     }
-    await this.scheduleAlarms();
   }
 
   private rememberCommand(actionId: string): void {
@@ -420,8 +420,9 @@ export class GameRoom extends DurableObject {
     this.room.processedCommandIds = [...this.room.processedCommandIds.filter((id) => id !== actionId), actionId].slice(-MAX_COMMAND_IDS);
   }
 
-  private sendSnapshotReply(session: Session, reply: (event: ServerEvent) => void): void {
+  private sendSnapshotReply(session: Session, reply: (event: ServerEvent) => void, actionId?: string): void {
     if (!this.room) return;
+    if (actionId) reply({ type: 'commandAck', actionId });
     reply({ type: 'snapshot', revision: this.room.game.revision, serverNow: Date.now(), state: selectPublicState(this.room.game, session.playerId) });
   }
 
@@ -458,7 +459,7 @@ export class GameRoom extends DurableObject {
       }
       if (this.room.processedCommandIds.includes(command.actionId)
         || (command.type !== 'bot' && this.room.game.processedActionIds.includes(command.actionId))) {
-        this.sendSnapshotReply(session, reply);
+        this.sendSnapshotReply(session, reply, command.actionId);
         return;
       }
       if (command.type === 'features') {
@@ -506,7 +507,7 @@ export class GameRoom extends DurableObject {
         : this.toGameCommand(command, session.playerId);
       if (!gameCommand) {
         if (command.type === 'bot') {
-          this.sendSnapshotReply(session, reply);
+          this.sendSnapshotReply(session, reply, command.actionId);
         } else {
           reply({ type: 'error', actionId, code: 'invalid', message: 'Некорректные параметры команды' });
         }
@@ -517,7 +518,7 @@ export class GameRoom extends DurableObject {
       let next = applyCommand(previous, gameCommand);
       if (next === previous) {
         if (command.type === 'bot' || this.isBenignNoOp(command, previous)) {
-          this.sendSnapshotReply(session, reply);
+          this.sendSnapshotReply(session, reply, command.actionId);
         } else {
           reply({ type: 'error', actionId, code: 'rejected', message: 'Действие сейчас недоступно' });
         }
@@ -534,6 +535,7 @@ export class GameRoom extends DurableObject {
       if (command.type === 'verdict') eventPayload.correct = Boolean(command.payload?.correct);
       this.broadcastEvent(lockedBuzz ? 'buzzLocked' : command.type, eventPayload);
       this.broadcastSnapshots();
+      reply({ type: 'commandAck', actionId: command.actionId });
       this.ctx.waitUntil(this.save());
       this.ctx.waitUntil(this.scheduleAlarms().catch(() => {}));
     } catch (reason) {
@@ -550,7 +552,7 @@ export class GameRoom extends DurableObject {
     this.broadcastSnapshots();
     this.ctx.waitUntil(this.save());
     this.ctx.waitUntil(this.scheduleAlarms().catch(() => {}));
-    this.sendSnapshotReply(session, reply);
+    this.sendSnapshotReply(session, reply, actionId);
   }
 
   private withBotAnswer(previous: GameState, next: GameState): GameState {

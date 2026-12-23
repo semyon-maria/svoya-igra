@@ -21,13 +21,20 @@ interface HttpSnapshot {
   code?: string;
 }
 
-const CONNECT_TIMEOUT_MS = 8_000;
-const SOCKET_SILENCE_TIMEOUT_MS = 12_000;
-const HTTP_TIMEOUT_MS = 8_000;
-const POLL_INTERVAL_MS = 1_500;
-const COMMAND_ACK_MS = 2_000;
+const CONNECT_TIMEOUT_MS = 7_000;
+// Провайдерские фильтры (ТСПУ) часто молча перестают пропускать кадры длинного WS через ~25–30 с.
+// Два пропущенных пинга подряд (каждые 3 с) — сигнал, что пуши больше не доходят.
+const SOCKET_SILENCE_TIMEOUT_MS = 6_500;
+const HTTP_TIMEOUT_MS = 6_000;
+const POLL_INTERVAL_MS = 1_200;
+// Через столько ждём подтверждение WS-команды перед параллельной/резервной отправкой по HTTP.
+const COMMAND_ACK_MS = 500;
 const WS_PROBE_INTERVAL_MS = 15_000;
-const PING_INTERVAL_MS = 5_000;
+const PING_INTERVAL_MS = 3_000;
+const WS_SUSPECT_DURATION_MS = 5 * 60_000;
+const WS_RECOVERY_STABLE_MS = 20_000;
+const WS_SYNC_INTERVAL_MS = 5_000;
+const WS_STALE_POLLS_BEFORE_FALLBACK = 2;
 
 export class RoomClient {
   private socket: WebSocket | null = null;
@@ -41,6 +48,12 @@ export class RoomClient {
   private wsProbeTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private monitorTimer: ReturnType<typeof setInterval> | null = null;
+  private wsSyncTimer: ReturnType<typeof setInterval> | null = null;
+  private wsSyncInFlight = false;
+  private wsFailures = 0;
+  private wsSuspectUntil = 0;
+  private wsPongCount = 0;
+  private staleWsPolls = 0;
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingBuzzTimer: ReturnType<typeof setTimeout> | null = null;
   private pollInFlight = false;
@@ -87,7 +100,8 @@ export class RoomClient {
       this.sendPing();
       return actionId;
     }
-    if (this.usingFallback || !this.socket || this.socket.readyState !== 1) {
+    const socketAlreadyQuiet = Boolean(this.openedAt && Date.now() - this.lastActivityAt >= 5_000);
+    if (this.usingFallback || !this.socket || this.socket.readyState !== 1 || socketAlreadyQuiet) {
       void this.sendOverHttp(actionId, type, payload);
       return actionId;
     }
@@ -223,14 +237,17 @@ export class RoomClient {
     this.socket = socket;
     this.connectionStartedAt = Date.now();
     this.lastActivityAt = Date.now();
+    this.wsPongCount = 0;
+    this.staleWsPolls = 0;
     let receivedSnapshot = false;
 
     socket.onopen = () => {
       if (this.socket !== socket || this.intentionallyClosed) return;
       this.lastActivityAt = Date.now();
       this.openedAt = Date.now();
-      this.emitStatus('online');
+      if (!this.usingFallback) this.emitStatus('online');
       this.pingTimer = setInterval(() => this.sendPing(), PING_INTERVAL_MS);
+      this.startWsSync();
     };
     socket.onmessage = (event) => {
       if (this.socket !== socket || this.intentionallyClosed) return;
@@ -266,6 +283,7 @@ export class RoomClient {
         this.scheduleWsProbe(WS_PROBE_INTERVAL_MS);
         return;
       }
+      if (connectionSilent || connectionStalled) this.noteWsFailure();
       this.activateFallback();
     }, 1_000);
   }
@@ -299,6 +317,7 @@ export class RoomClient {
     }
     if (this.openedAt && Date.now() - this.openedAt > 10_000) this.reconnectAttempts = 0;
     this.reconnectAttempts += 1;
+    this.noteWsFailure();
     this.flushPendingOverHttp();
     this.emitStatus('reconnecting');
     if (this.reconnectAttempts >= 2) {
@@ -342,8 +361,66 @@ export class RoomClient {
   private clearSocketTimers(): void {
     if (this.pingTimer) clearInterval(this.pingTimer);
     if (this.monitorTimer) clearInterval(this.monitorTimer);
+    if (this.wsSyncTimer) clearInterval(this.wsSyncTimer);
     this.pingTimer = null;
     this.monitorTimer = null;
+    this.wsSyncTimer = null;
+  }
+
+  private noteWsFailure(): void {
+    this.wsFailures += 1;
+    if (this.wsFailures >= 2) this.wsSuspectUntil = Date.now() + WS_SUSPECT_DURATION_MS;
+  }
+
+  private maybeRecoverWs(): void {
+    if (!this.usingFallback || !this.socket || this.socket.readyState !== 1 || this.intentionallyClosed) return;
+    const now = Date.now();
+    const stableEnough = Boolean(this.openedAt && now - this.openedAt >= WS_RECOVERY_STABLE_MS && this.wsPongCount >= 2);
+    if (this.wsSuspectUntil > now && !stableEnough) return;
+    this.usingFallback = false;
+    this.wsSuspectUntil = 0;
+    this.wsFailures = 0;
+    this.staleWsPolls = 0;
+    if (this.pollTimer) clearTimeout(this.pollTimer);
+    this.pollTimer = null;
+    if (this.wsProbeTimer) clearTimeout(this.wsProbeTimer);
+    this.wsProbeTimer = null;
+    this.reconnectAttempts = 0;
+    this.emitStatus('online');
+    this.startWsSync();
+  }
+
+  private startWsSync(): void {
+    if (this.wsSyncTimer) clearInterval(this.wsSyncTimer);
+    this.wsSyncTimer = setInterval(() => { void this.verifyWsWithHttp(); }, WS_SYNC_INTERVAL_MS);
+  }
+
+  // Страховка на случай, если ТСПУ режет только исходящие от сервера пуши: сверяем ревизию по короткому HTTP.
+  private async verifyWsWithHttp(): Promise<void> {
+    if (this.usingFallback || this.wsSyncInFlight || this.intentionallyClosed || this.sessionInvalid) return;
+    if (!this.socket || this.socket.readyState !== 1) return;
+    this.wsSyncInFlight = true;
+    try {
+      const { response, data } = await this.request(`/api/rooms/${this.session.code}/state`, {
+        headers: { 'x-session-token': this.session.token },
+      });
+      if (this.usingFallback || this.intentionallyClosed || this.sessionInvalid) return;
+      if (!response.ok || typeof data.revision !== 'number' || !data.state) return;
+      if (data.revision > this.revision) {
+        this.receive({ type: 'snapshot', revision: data.revision, serverNow: data.serverNow, state: data.state }, false);
+        this.staleWsPolls += 1;
+        if (this.staleWsPolls >= WS_STALE_POLLS_BEFORE_FALLBACK) {
+          this.noteWsFailure();
+          this.activateFallback();
+        }
+      } else {
+        this.staleWsPolls = 0;
+      }
+    } catch {
+      // Временная ошибка фоновой сверки сама по себе канал не переключает.
+    } finally {
+      this.wsSyncInFlight = false;
+    }
   }
 
   private stopTimers(): void {
@@ -498,16 +575,7 @@ export class RoomClient {
 
   private receive(event: ServerEvent, fromWs: boolean): void {
     if (event.type === 'snapshot') {
-      if (fromWs && this.usingFallback) {
-        // Получили живой снимок по WebSocket — возвращаемся на основной канал.
-        this.usingFallback = false;
-        if (this.pollTimer) clearTimeout(this.pollTimer);
-        this.pollTimer = null;
-        if (this.wsProbeTimer) clearTimeout(this.wsProbeTimer);
-        this.wsProbeTimer = null;
-        this.reconnectAttempts = 0;
-        this.emitStatus('online');
-      }
+      if (fromWs && this.usingFallback) this.maybeRecoverWs();
 
       // Сверяем сигнал до проверки ревизии, чтобы таймаут/дедуп не оставлял кнопку в вечном pending или чужом locked.
       const mineAnswering = event.state.phase === 'answering' && event.state.buzz?.playerId === this.session.playerId;
@@ -534,7 +602,16 @@ export class RoomClient {
       return;
     }
 
+    if (event.type === 'commandAck') {
+      this.clearPendingCommand(event.actionId);
+      return;
+    }
+
     if (event.type === 'pong') {
+      if (fromWs) {
+        this.wsPongCount += 1;
+        if (this.usingFallback) this.maybeRecoverWs();
+      }
       if (typeof event.serverNow === 'number' && event.serverNow > 0) {
         const now = Date.now();
         const rtt = Math.max(0, now - event.sentAt);

@@ -250,7 +250,8 @@ describe('RoomClient', () => {
     await vi.advanceTimersByTimeAsync(3_000);
 
     const getRequests = fetchMock.mock.calls.filter(([input]) => String(input).includes('/state'));
-    expect(getRequests).toHaveLength(4);
+    // Опрос идёт строго одной последовательной цепочкой с интервалом 1.2 с: 7.0, 8.2, 9.0, 10.2 и 11.4 с.
+    expect(getRequests).toHaveLength(5);
     client.close();
   });
 
