@@ -24,6 +24,7 @@ export {
   FloppyDisk as Save,
   GameController as Gamepad2,
   Gavel,
+  DotsSixVertical as GripVertical,
   Image,
   Lightning as Zap,
   ListBullets,

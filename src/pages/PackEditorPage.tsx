@@ -11,6 +11,7 @@ import { PackMetadataForm } from '../components/editor/PackMetadataForm';
 import { emptyMetadata } from '../lib/packMetadata';
 import { createSiqPackage, importPackFile } from '../lib/siq';
 import { loadEditorDraft, saveEditorDraft, saveLocalPack } from '../lib/localPack';
+import { swapQuestionsWithSlotPrices, type QuestionPos } from '../lib/packEdit';
 
 function makeQuestion(price = 100): Question {
   return { id: crypto.randomUUID(), kind: 'normal', price, questionText: 'Новый вопрос', answerText: 'Ответ', acceptedAnswers: [], played: false };
@@ -95,6 +96,14 @@ export function PackEditorPage() {
     updateQuestion({ questionMedia: result.media });
   };
   const select = (round: number, theme: number, question: number) => { setRoundIndex(round); setThemeIndex(theme); setQuestionIndex(question); };
+  const swapQuestions = (from: QuestionPos, to: QuestionPos) => {
+    const result = swapQuestionsWithSlotPrices(packRef.current, from, to);
+    if (!result) return;
+    dirtyRef.current = true;
+    setPack(result.pack);
+    select(result.selected.roundIndex, result.selected.themeIndex, result.selected.questionIndex);
+    setNotice(`Вопросы поменяны местами — цены остались на своих позициях: ${result.priceFrom} и ${result.priceTo}`);
+  };
   const changeQuestionKind = (kind: Question['kind']) => {
     if (round.kind === 'final') kind = 'normal';
     if (kind === 'choice') {
@@ -243,7 +252,7 @@ export function PackEditorPage() {
     <div className="editor-intro"><Link to="/" className="back-link"><ArrowLeft /> На главную</Link><div className="editor-intro-copy"><span className="section-number">СТРУКТУРА КАК В SIQUESTER</span><h1>Создайте свой пакет</h1><p>Раунды, темы и вопросы собраны в одном дереве. Выберите элемент — его содержимое откроется справа.</p></div><PackMetadataForm pack={pack} onChange={updatePack} /></div>
 
     <div className="editor-workspace">
-      <aside className="editor-sidebar"><PackTree pack={pack} roundIndex={roundIndex} themeIndex={themeIndex} questionIndex={questionIndex} onSelect={select} onAddRound={addRound} onAddTheme={addTheme} onAddQuestion={addQuestion} onDeleteRound={deleteRound} onDeleteTheme={deleteTheme} /></aside>
+      <aside className="editor-sidebar"><PackTree pack={pack} roundIndex={roundIndex} themeIndex={themeIndex} questionIndex={questionIndex} onSelect={select} onSwapQuestions={swapQuestions} onAddRound={addRound} onAddTheme={addTheme} onAddQuestion={addQuestion} onDeleteRound={deleteRound} onDeleteTheme={deleteTheme} /></aside>
       <main className="editor-main">
         <section className="selected-section-fields">
           <label>Название раунда<input aria-label="Название раунда" maxLength={200} value={round.title} onChange={(event) => updatePack((draft) => { draft.rounds[roundIndex]!.title = event.target.value; })} /></label>

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PackEditorPage } from '../src/pages/PackEditorPage';
 
 describe('Редактор пакета', () => {
@@ -91,5 +91,54 @@ describe('Редактор пакета', () => {
     fireEvent.change(screen.getByLabelText('Тип вопроса'), { target: { value: 'all' } });
     expect(screen.getByText(/Отвечают все игроки, баллы начисляет ведущий/)).toBeInTheDocument();
     expect(screen.getByText(/Номинал вопроса остаётся ориентиром/)).toBeInTheDocument();
+  });
+
+  it('перетаскивает вопросы местами в дереве с сохранением цен позиций (300 ↔ 600)', () => {
+    render(<MemoryRouter><PackEditorPage /></MemoryRouter>);
+    const textInput = screen.getByLabelText('Текст вопроса');
+    const priceInput = screen.getByLabelText('Стоимость');
+
+    // Первый вопрос делаем за 300 («Альфа»).
+    fireEvent.change(textInput, { target: { value: 'Вопрос Альфа' } });
+    fireEvent.change(priceInput, { target: { value: '300' } });
+
+    // Добавляем второй вопрос и делаем его за 600 («Бета»).
+    fireEvent.click(screen.getByRole('button', { name: /Вопрос в «/ }));
+    fireEvent.change(textInput, { target: { value: 'Вопрос Бета' } });
+    fireEvent.change(priceInput, { target: { value: '600' } });
+
+    const rowA = screen.getByRole('button', { name: 'Вопрос 300: Вопрос Альфа' });
+    const rowB = screen.getByRole('button', { name: 'Вопрос 600: Вопрос Бета' });
+    expect(rowA).toHaveAttribute('draggable', 'true');
+
+    const dataTransfer = { effectAllowed: '', dropEffect: '', types: ['text/plain'], setData: vi.fn(), getData: () => '' };
+    fireEvent.dragStart(rowA, { dataTransfer });
+    fireEvent.dragOver(rowB, { dataTransfer });
+    expect(rowB.className).toContain('is-drop-target');
+    fireEvent.drop(rowB, { dataTransfer });
+    fireEvent.dragEnd(rowA, { dataTransfer });
+
+    // Цены у позиций остались [300, 600], содержимое поменялось: Альфа стоит 600, Бета стоит 300.
+    expect(screen.getByRole('button', { name: 'Вопрос 300: Вопрос Бета' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Вопрос 600: Вопрос Альфа' })).toBeInTheDocument();
+    // Карточка редактора перешла к перетащенному вопросу Альфа с новой ценой 600.
+    expect(screen.getByLabelText('Текст вопроса')).toHaveValue('Вопрос Альфа');
+    expect(screen.getByLabelText('Стоимость')).toHaveValue(600);
+    expect(screen.getByRole('heading', { name: 'Вопрос за 600' })).toBeInTheDocument();
+  });
+
+  it('переставляет вопрос с соседом клавишами Alt + стрелка вниз/вверх', () => {
+    render(<MemoryRouter><PackEditorPage /></MemoryRouter>);
+    const textInput = screen.getByLabelText('Текст вопроса');
+    fireEvent.change(textInput, { target: { value: 'Первый текст' } });
+    fireEvent.change(screen.getByLabelText('Стоимость'), { target: { value: '100' } });
+    fireEvent.click(screen.getByRole('button', { name: /Вопрос в «/ }));
+    fireEvent.change(textInput, { target: { value: 'Второй текст' } });
+    fireEvent.change(screen.getByLabelText('Стоимость'), { target: { value: '200' } });
+
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Вопрос 200: Второй текст' }), { key: 'ArrowUp', altKey: true });
+
+    expect(screen.getByRole('button', { name: 'Вопрос 100: Второй текст' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Вопрос 200: Первый текст' })).toBeInTheDocument();
   });
 });
