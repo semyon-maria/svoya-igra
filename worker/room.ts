@@ -430,7 +430,7 @@ export class GameRoom extends DurableObject {
     if (command.type === 'buzz') return true;
     if (command.type === 'openBuzz') return state.phase === 'reading' || state.phase === 'buzzOpen' || state.phase === 'answering' || state.phase === 'answerReveal';
     if (command.type === 'reveal' || command.type === 'skip') return state.phase === 'answerReveal' || state.phase === 'board';
-    if (command.type === 'next') return state.phase === 'board' || state.phase === 'results' || state.phase === 'answerReveal' || state.phase === 'blitz';
+    if (command.type === 'next') return state.phase === 'board' || state.phase === 'results' || state.phase === 'answerReveal' || state.phase === 'blitz' || state.phase === 'roundIntro';
     if (command.type === 'verdict') return state.phase === 'answerReveal' || state.phase === 'board';
     if (command.type === 'submitAnswer') return state.phase !== 'answering' || Boolean(state.buzz?.answer);
     if (command.type === 'soundPrank') return true;

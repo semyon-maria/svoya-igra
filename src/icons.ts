@@ -3,6 +3,7 @@ export {
   ArrowRight,
   ArrowUpRight,
   Bird,
+  BookOpen,
   Question,
   SpeakerHigh,
   SpeakerSimpleSlash,

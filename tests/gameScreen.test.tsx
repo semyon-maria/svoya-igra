@@ -6,7 +6,8 @@ import { applyCommand, selectPublicState } from '../shared/game';
 import { makeLobby } from './fixtures/lobby';
 
 function started() {
-  return applyCommand(makeLobby(), { type: 'start', actorId: 'host', actionId: 'start' });
+  const started = applyCommand(makeLobby(), { type: 'start', actorId: 'host', actionId: 'start' });
+  return applyCommand(started, { type: 'next', actorId: 'host', actionId: 'intro-next' });
 }
 
 function renderGame(state = started(), playerId = 'friend', send = vi.fn(), sendBuzz = vi.fn()) {

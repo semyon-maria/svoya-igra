@@ -8,7 +8,8 @@ import { makeLobby } from './fixtures/lobby';
 function startedLobby(settings = {}) {
   const state = createGame(demoPack, ['p1', 'p2'], defaultFeatures, 42, 'host');
   state.settings = { ...defaultRoomSettings, ...state.settings, ...settings };
-  return applyCommand(state, { type: 'start', actorId: 'host', actionId: 'start' });
+  const started = applyCommand(state, { type: 'start', actorId: 'host', actionId: 'start' });
+  return applyCommand(started, { type: 'next', actorId: 'host', actionId: 'intro-next' });
 }
 
 function toAnswering(kind: 'normal' | 'choice' | 'noRisk') {

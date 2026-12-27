@@ -22,6 +22,7 @@ function packWith(item: Question, final = false): GamePack {
 function gameOn(item: Question, final = false) {
   let state = createGame(packWith(item, final), ['p1', 'p2'], defaultFeatures, 1, 'host', { ...defaultRoomSettings, buzzSeconds: 30 });
   state = applyCommand(state, { type: 'start', actorId: 'host', actionId: 'start' });
+  state = applyCommand(state, { type: 'next', actorId: 'host', actionId: 'intro-next' });
   state = applyCommand(state, { type: 'select', actorId: 'host', actionId: `select-${item.kind}`, questionId: item.id });
   return state;
 }

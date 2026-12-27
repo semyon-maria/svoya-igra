@@ -6,6 +6,7 @@ import { defaultFeatures, defaultRoomSettings } from '../shared/types';
 function normalQuestion(settings = defaultRoomSettings) {
   let state = createGame(demoPack, ['alice', 'bob'], defaultFeatures, 7, 'host', settings);
   state = applyCommand(state, { type: 'start', actorId: 'host', actionId: 'start' });
+  state = applyCommand(state, { type: 'next', actorId: 'host', actionId: 'intro-next' });
   state = applyCommand(state, { type: 'select', actorId: 'host', actionId: 'select', questionId: 'n-1-1-1' });
   return state;
 }
@@ -62,6 +63,7 @@ describe('Настройки классической игры', () => {
 
     let cat = createGame(demoPack, ['alice', 'bob'], defaultFeatures, 7, 'host', { ...defaultRoomSettings, catMultiplier: 3 });
     cat = applyCommand(cat, { type: 'start', actorId: 'host', actionId: 'start-cat' });
+    cat = applyCommand(cat, { type: 'next', actorId: 'host', actionId: 'intro-next-cat' });
     cat = applyCommand(cat, { type: 'select', actorId: 'host', actionId: 'select-cat', questionId: 'n-1-4-5' });
     cat.forcedPlayerId = 'alice';
     cat = applyCommand(cat, { type: 'openBuzz', actorId: 'host', actionId: 'open-cat' });

@@ -22,6 +22,8 @@ export type GamePhase =
   | 'results'
   | 'paused';
 
+export const ROUND_INTRO_DURATION_MS = 30_000;
+
 export interface PlayerState {
   id: string;
   name: string;
@@ -88,6 +90,7 @@ export interface GameState {
   buzzEndsAt: number | null;
   answerEndsAt: number | null;
   revealEndsAt: number | null;
+  roundIntroEndsAt: number | null;
   earlyBuzzPlayerIds: string[];
   appeals: Array<{ playerId: string; choice: 'for' | 'against' }>;
   buzz: { playerId: string; receivedAt: number; answer?: string } | null;
@@ -194,6 +197,7 @@ export function createGame(
     buzzEndsAt: null,
     answerEndsAt: null,
     revealEndsAt: null,
+    roundIntroEndsAt: null,
     earlyBuzzPlayerIds: [],
     appeals: [],
     buzz: null,
@@ -287,6 +291,7 @@ export function normalizeGameState(state: GameState): GameState {
     buzzEndsAt: state.buzzEndsAt ?? null,
     answerEndsAt: state.answerEndsAt ?? null,
     revealEndsAt: state.revealEndsAt ?? null,
+    roundIntroEndsAt: state.roundIntroEndsAt ?? null,
     earlyBuzzPlayerIds: state.earlyBuzzPlayerIds ?? [],
     appeals: state.appeals ?? [],
     oralFinalVerdicts: state.oralFinalVerdicts ?? {},
@@ -618,7 +623,11 @@ export function applyCommand(state: GameState, command: GameCommand): GameState 
   }
   if (command.type === 'start') {
     if (!isHost || state.phase !== 'lobby' || state.players.length < 2) return state;
-    return changed(state, command.actionId, { phase: 'board', activePlayerId: state.players[0]?.id ?? state.hostId });
+    return changed(state, command.actionId, {
+      phase: 'roundIntro',
+      activePlayerId: state.players[0]?.id ?? state.hostId,
+      roundIntroEndsAt: Date.now() + ROUND_INTRO_DURATION_MS,
+    });
   }
   if (command.type === 'select') {
     const found = findQuestion(state, command.questionId);
@@ -766,7 +775,7 @@ export function applyCommand(state: GameState, command: GameCommand): GameState 
     return reveal(state, command.actionId);
   }
   if (command.type === 'pause') {
-    if (!isHost || state.phase === 'paused' || state.phase === 'lobby' || state.phase === 'results') return state;
+    if (!isHost || state.phase === 'paused' || state.phase === 'lobby' || state.phase === 'roundIntro' || state.phase === 'results') return state;
     const now = Date.now();
     return changed(state, command.actionId, {
       phase: 'paused',
@@ -860,6 +869,7 @@ export function applyCommand(state: GameState, command: GameCommand): GameState 
   }
   if (command.type === 'next') {
     if (!isHost) return state;
+    if (state.phase === 'roundIntro') return changed(state, command.actionId, { phase: 'board', roundIntroEndsAt: null });
     if (state.phase === 'answerReveal') return advanceAfterReveal(state, command.actionId);
     if (state.phase === 'blitz' && state.blitz) {
       if (Date.now() - state.blitz.startedAt < 300) return state;
@@ -899,6 +909,7 @@ function fillBotBlitzAnswers(state: GameState): GameState {
  * Ближайший абсолютный серверный дедлайн текущей фазы (или null, если фаза ждёт действия человека).
  */
 export function nextGameDeadline(state: GameState): number | null {
+  if (state.phase === 'roundIntro') return state.roundIntroEndsAt ?? null;
   if (state.phase === 'questionPreview' && currentQuestion(state)?.kind === 'all') return state.buzzEndsAt ?? null;
   if (state.phase === 'reading') return state.readingEndsAt ?? null;
   if (state.phase === 'buzzOpen') {
@@ -925,6 +936,9 @@ export function advanceByTime(state: GameState, now: number): GameState {
   const run = (type: 'openBuzz' | 'resolveBuzz' | 'reveal' | 'next') =>
     applyCommand(state, { ...base, type, actionId: `auto:${state.revision}:${type}` });
 
+  if (state.phase === 'roundIntro' && state.roundIntroEndsAt !== null && now >= state.roundIntroEndsAt) {
+    return run('next');
+  }
   if (state.phase === 'reading' && state.readingEndsAt !== null && now >= state.readingEndsAt) {
     // Для noRisk openBuzz сразу переводит в ответ выбранного игрока.
     return run('openBuzz');

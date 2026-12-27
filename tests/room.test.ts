@@ -77,6 +77,8 @@ describe('комната', () => {
     };
     send(host, created.token, 2, 'start', 'start-1');
     await new Promise((resolve) => setTimeout(resolve, 30));
+    send(host, created.token, 3, 'next', 'start-intro-next');
+    await new Promise((resolve) => setTimeout(resolve, 30));
     send(host, created.token, 3, 'select', 'select-1', { questionId: 'n-1-1-1' });
     await new Promise((resolve) => setTimeout(resolve, 30));
     send(host, created.token, 4, 'openBuzz', 'open-1');
@@ -108,6 +110,8 @@ describe('комната', () => {
     const other = await connect(second.token);
     const send = (socket: WebSocket, token: string, revision: number, type: string, actionId: string, payload?: Record<string, unknown>) => socket.send(JSON.stringify({ roomId: created.roomId, sessionToken: token, actionId, expectedRevision: revision, type, payload }));
     send(host, created.token, 2, 'start', 'auction-start');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    send(host, created.token, 3, 'next', 'auction-intro-next');
     await new Promise((resolve) => setTimeout(resolve, 30));
     send(host, created.token, 3, 'select', 'auction-select', { questionId: 'n-1-1-1' });
     await new Promise((resolve) => setTimeout(resolve, 30));
@@ -290,6 +294,7 @@ describe('Ответ по вариантам через сервер', () => {
 
     const results = [
       await sendCommand(created, 'start', 'choice-start'),
+      await sendCommand(created, 'next', 'choice-intro-next'),
       await sendCommand(created, 'select', 'choice-select', { questionId: question.id }),
       await sendCommand(created, 'openBuzz', 'choice-open'),
       await sendCommand(friend, 'buzz', 'choice-buzz'),
@@ -377,6 +382,8 @@ describe('Боты в комнате', () => {
     const host = await openSocket(room, room.token);
     send(host, room, 'start', 'bot-start');
     await new Promise((resolve) => setTimeout(resolve, 20));
+    send(host, room, 'next', 'bot-start-intro-next');
+    await new Promise((resolve) => setTimeout(resolve, 20));
     let current = await restore(room);
     send(host, current, 'select', 'bot-select', { questionId: 'trial-normal' });
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -402,6 +409,8 @@ describe('Боты в комнате', () => {
     const room = await createWithBots(2, defaultFeatures, trialPack, { ...defaultRoomSettings, falseStarts: false, showHostAnswers: false });
     const host = await openSocket(room, room.token);
     send(host, room, 'start', 'stake-start');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    send(host, room, 'next', 'stake-start-intro-next');
     await new Promise((resolve) => setTimeout(resolve, 20));
     let current = await restore(room);
     send(host, current, 'select', 'stake-select', { questionId: 'trial-auction' });
@@ -436,6 +445,8 @@ describe('Боты в комнате', () => {
     });
     send(host, room, 'start', 'race-start');
     await new Promise((resolve) => setTimeout(resolve, 20));
+    send(host, room, 'next', 'race-start-intro-next');
+    await new Promise((resolve) => setTimeout(resolve, 20));
     let current = await restore(room);
     send(host, current, 'select', 'race-select', { questionId: 'trial-auction' });
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -458,6 +469,8 @@ describe('Боты в комнате', () => {
       if (data.type === 'error') commandErrors.push(data);
     });
     send(host, room, 'start', 'late-start');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    send(host, room, 'next', 'late-start-intro-next');
     await new Promise((resolve) => setTimeout(resolve, 20));
     let current = await restore(room);
     send(host, current, 'select', 'late-select', { questionId: 'trial-auction' });
@@ -484,6 +497,8 @@ describe('Боты в комнате', () => {
       if (data.type === 'error') commandErrors.push(data);
     });
     send(host, room, 'start', 'oral-start');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    send(host, room, 'next', 'oral-start-intro-next');
     await new Promise((resolve) => setTimeout(resolve, 20));
     let current = await restore(room);
     send(host, current, 'select', 'oral-select', { questionId: 'trial-final' });
@@ -520,6 +535,8 @@ describe('Боты в комнате', () => {
     const room = await createWithBots(2, { streak: true, duel: true, blitz: true, missions: true, jackpot: true }, shortPack);
     const host = await openSocket(room, room.token);
     send(host, room, 'start', 'written-start');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    send(host, room, 'next', 'written-start-intro-next');
     await new Promise((resolve) => setTimeout(resolve, 20));
     let current = await restore(room);
     send(host, current, 'select', 'written-select', { questionId: 'trial-image' });
@@ -587,6 +604,7 @@ describe('Серверная устойчивость (хаос-аудит)', ()
     const p1 = await (await request(`/api/rooms/${host.code}/join`, { name: 'Первый' })).json() as SessionInfo;
     const p2 = await (await request(`/api/rooms/${host.code}/join`, { name: 'Второй' })).json() as SessionInfo;
     await httpCommand(host.code, host, 'start');
+    await httpCommand(host.code, host, 'next');
     await httpCommand(host.code, host, 'select', { questionId: normalQuestionId() });
     await httpCommand(host.code, host, 'openBuzz');
 
@@ -634,6 +652,7 @@ describe('Серверная устойчивость (хаос-аудит)', ()
     expect(await brokenJoin.json()).toHaveProperty('error');
 
     await httpCommand(host.code, host, 'start');
+    await httpCommand(host.code, host, 'next');
     await httpCommand(host.code, host, 'select', { questionId: normalQuestionId() });
     await httpCommand(host.code, host, 'openBuzz');
     await httpCommand(host.code, p1, 'buzz');
@@ -665,6 +684,7 @@ describe('Серверная устойчивость (хаос-аудит)', ()
       const p2 = await (await request(`/api/rooms/${host.code}/join`, { name: 'Борис' })).json() as SessionInfo;
       await httpCommand(host.code, host, 'adjustScore', { playerId: p2.playerId, delta: 250 });
       await httpCommand(host.code, host, 'start');
+      await httpCommand(host.code, host, 'next');
       await httpCommand(host.code, host, 'select', { questionId: normalQuestionId() });
       await httpCommand(host.code, host, 'openBuzz');
       await httpCommand(host.code, p2, 'buzz');
@@ -705,6 +725,7 @@ describe('Серверная устойчивость (хаос-аудит)', ()
       await request(`/api/rooms/${host.code}/join`, { name: 'Игрок' });
       await request(`/api/rooms/${host.code}/join`, { name: 'Второй игрок' });
       await httpCommand(host.code, host, 'start');
+      await httpCommand(host.code, host, 'next');
       await httpCommand(host.code, host, 'select', { questionId: normalQuestionId() });
       expect((await readState(host.code, host.token)).phase).toBe('reading');
 

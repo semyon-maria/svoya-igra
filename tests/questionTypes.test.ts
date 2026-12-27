@@ -42,6 +42,7 @@ function gameOn(question: Question) {
   let state = createGame(packWith([question]), ['p1', 'p2'], defaultFeatures, 1, 'host', defaultRoomSettings);
   state.players[0]!.score = 500;
   state = applyCommand(state, { type: 'start', actorId: 'host', actionId: 'start' });
+  state = applyCommand(state, { type: 'next', actorId: 'host', actionId: 'intro-next' });
   state = applyCommand(state, { type: 'select', actorId: 'p1', actionId: 'select', questionId: question.id });
   return state;
 }

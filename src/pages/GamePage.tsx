@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowRight, Cat, Check, Copy, Crown, Flame, Gavel, ListBullets, Pause, Play, Question, Radio, RotateCcw, Send, ShieldCheck, Sparkles, Swords, Target, Trophy, UsersRound, Vault, X } from '../icons';
+import { ArrowRight, BookOpen, Cat, Check, Copy, Crown, Flame, Gavel, ListBullets, Pause, Play, Question, Radio, RotateCcw, Send, ShieldCheck, Sparkles, Swords, Target, Trophy, UsersRound, Vault, X } from '../icons';
 import { Link } from 'react-router';
 import type { GameState } from '../../shared/game';
 import type { Question as PackQuestion } from '../../shared/types';
@@ -11,6 +11,7 @@ import { MediaContent } from '../components/MediaContent';
 import { PhaseTimer } from '../components/PhaseTimer';
 import { Scoreboard } from '../components/Scoreboard';
 import { SoundPrankPanel } from '../components/SoundPrankPanel';
+import { ThemesModal } from '../components/ThemesOverview';
 
 interface GamePageProps {
   state: GameState;
@@ -82,6 +83,7 @@ export function GamePage({ state, playerId, code, status, clockOffset = 0, buzzS
   const [opponentId, setOpponentId] = useState('');
   const [now, setNow] = useState(() => Date.now() + clockOffset);
   const [showHelp, setShowHelp] = useState(false);
+  const [showThemes, setShowThemes] = useState(false);
   const [copied, setCopied] = useState(false);
   const [confirmFinishKey, setConfirmFinishKey] = useState<string | null>(null);
   const [groupScoreDraft, setGroupScoreDraft] = useState<{ questionId: string | null; deltas: Record<string, string> }>({ questionId: null, deltas: {} });
@@ -128,8 +130,8 @@ export function GamePage({ state, playerId, code, status, clockOffset = 0, buzzS
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      if (event.key === 'Escape') { setShowHelp(false); return; }
-      if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || showHelp) return;
+      if (event.key === 'Escape') { setShowHelp(false); setShowThemes(false); return; }
+      if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || showHelp || showThemes) return;
       const tag = target?.tagName ?? '';
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) || target?.isContentEditable) return;
       if (tag === 'BUTTON' && (event.code === 'Space' || event.key === 'Enter')) return;
@@ -144,7 +146,7 @@ export function GamePage({ state, playerId, code, status, clockOffset = 0, buzzS
     };
     window.addEventListener('keydown', listener);
     return () => window.removeEventListener('keydown', listener);
-  }, [awaitingChoice, canBuzz, isHost, phase, send, sendBuzz, showHelp, status]);
+  }, [awaitingChoice, canBuzz, isHost, phase, send, sendBuzz, showHelp, showThemes, status]);
 
   useEffect(() => {
     if (!isHost || status !== 'online') return;
@@ -222,7 +224,7 @@ export function GamePage({ state, playerId, code, status, clockOffset = 0, buzzS
   };
 
   return <div className="game-shell">
-    <header className="topbar game-topbar"><Brand compact /><div className="game-round-label"><span>{state.pack.title}</span><b>{phase === 'blitz' ? 'Блиц-раунд' : state.pack.rounds[state.currentRoundIndex]?.title}</b></div><div className="topbar-actions"><button className="room-code-button" onClick={copyRoomCode} aria-label="Скопировать код комнаты"><span>{code}</span><Copy />{copied && <small>Скопировано</small>}</button>{isHost && <span className="host-role-chip"><Crown /> Ведущий</span>}{state.features.jackpot && <span className="jackpot-chip"><Vault /> {state.jackpot}</span>}<ConnectionBadge status={status} /><button className="icon-control" onClick={() => setShowHelp(true)} aria-label="Управление и правила"><Question /></button>{isHost && <button className="icon-control" onClick={() => send('pause')} aria-label="Пауза"><Pause /></button>}</div></header>
+    <header className="topbar game-topbar"><Brand compact /><div className="game-round-label"><span>{state.pack.title}</span><b>{phase === 'blitz' ? 'Блиц-раунд' : state.pack.rounds[state.currentRoundIndex]?.title}</b></div><div className="topbar-actions"><button className="room-code-button" onClick={copyRoomCode} aria-label="Скопировать код комнаты"><span>{code}</span><Copy />{copied && <small>Скопировано</small>}</button>{isHost && <span className="host-role-chip"><Crown /> Ведущий</span>}{state.features.jackpot && <span className="jackpot-chip"><Vault /> {state.jackpot}</span>}<ConnectionBadge status={status} /><button className="icon-control" onClick={() => setShowThemes(true)} aria-label="Показать все темы пакета" title="Показать все темы пакета"><BookOpen /></button><button className="icon-control" onClick={() => setShowHelp(true)} aria-label="Управление и правила"><Question /></button>{isHost && <button className="icon-control" onClick={() => send('pause')} aria-label="Пауза"><Pause /></button>}</div></header>
     <Scoreboard state={state} playerId={playerId} onAdjust={(id, delta) => send('adjustScore', { playerId: id, delta })} />
     {phase !== 'paused' && <SoundPrankPanel state={state} clockOffset={clockOffset} onPlay={(sound) => send('soundPrank', { sound })} />}
     <main className="game-main">
@@ -333,6 +335,7 @@ export function GamePage({ state, playerId, code, status, clockOffset = 0, buzzS
         </section>
       </div>
     )}
+    {showThemes && <ThemesModal pack={state.pack} currentRoundIndex={state.currentRoundIndex} onClose={() => setShowThemes(false)} />}
     {phase === 'paused' && <div className="pause-overlay"><Pause /><h1>Пауза</h1><p>Игра остановлена ведущим.</p>{isHost && <button className="primary-button" onClick={() => send('resume')}><Play /> Продолжить</button>}</div>}
     <div className="game-trust"><ShieldCheck /> Первый сигнал фиксируется на сервере</div>
   </div>;

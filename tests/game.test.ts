@@ -6,6 +6,7 @@ import { defaultFeatures } from '../shared/types';
 function startedGame() {
   let state = createGame(demoPack, ['p1', 'p2'], defaultFeatures, 1, 'host');
   state = applyCommand(state, { type: 'start', actorId: 'host', actionId: 's1' });
+  state = applyCommand(state, { type: 'next', actorId: 'host', actionId: 's1-intro' });
   state = applyCommand(state, { type: 'select', actorId: 'p1', actionId: 'q1', questionId: 'n-1-1-1' });
   vi.setSystemTime(state.readingEndsAt!);
   state = applyCommand(state, { type: 'openBuzz', actorId: 'host', actionId: 'o1' });
@@ -49,6 +50,7 @@ describe('игровой движок', () => {
   it('не отправляет правильный ответ и его медиа игроку до раскрытия', () => {
     let state = createGame(demoPack, ['p1', 'p2'], defaultFeatures, 1, 'host');
     state = applyCommand(state, { type: 'start', actorId: 'host', actionId: 's1' });
+  state = applyCommand(state, { type: 'next', actorId: 'host', actionId: 's1-intro' });
     state = applyCommand(state, { type: 'select', actorId: 'p1', actionId: 'q2', questionId: 'n-1-2-3' });
     const hidden = selectPublicState(state, 'p2');
     const hiddenQuestion = hidden.pack.rounds[0]?.themes[1]?.questions[2];

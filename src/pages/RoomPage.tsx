@@ -8,6 +8,7 @@ import { useBots } from '../client/useBots';
 import { Brand } from '../components/Brand';
 import { LobbyPage } from './LobbyPage';
 import { GamePage } from './GamePage';
+import { ThemesIntroScreen } from '../components/ThemesOverview';
 import { apiUrl } from '../lib/api';
 import { uploadPackToRoom } from '../lib/roomPack';
 
@@ -70,7 +71,9 @@ export function RoomPage() {
   return <>
     {state.phase === 'lobby'
       ? <LobbyPage state={state} playerId={session.playerId} code={code} status={status} onFeatures={(features) => send('features', features as unknown as Record<string, unknown>)} onSettings={(settings) => send('settings', settings as unknown as Record<string, unknown>)} onPack={(pack) => uploadPackToRoom(pack, session)} onStart={() => send('start')} onAddBot={() => send('addBot')} onRemoveBot={(playerId) => send('removeBot', { playerId })} />
-      : <GamePage state={state} playerId={session.playerId} code={code} status={status} clockOffset={clockOffset} buzzState={buzzState} send={send} sendBuzz={sendBuzz} />}
+      : state.phase === 'roundIntro'
+        ? <ThemesIntroScreen state={state} isHost={state.hostId === session.playerId} status={status} clockOffset={clockOffset} onContinue={() => send('next')} />
+        : <GamePage state={state} playerId={session.playerId} code={code} status={status} clockOffset={clockOffset} buzzState={buzzState} send={send} sendBuzz={sendBuzz} />}
     {notice && <div className="event-toast" role="alert">{notice}</div>}
   </>;
 }

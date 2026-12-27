@@ -39,7 +39,7 @@ export function useBots(state: GameState | null, playerId: string, send: Send, s
       clearAllTimers();
       prevWindowKeyRef.current = windowKey;
     }
-    if (!state || !isHost || status !== 'online' || !phase || ['lobby', 'results', 'paused'].includes(phase)) {
+    if (!state || !isHost || status !== 'online' || !phase || ['lobby', 'roundIntro', 'results', 'paused'].includes(phase)) {
       clearAllTimers();
       return;
     }
