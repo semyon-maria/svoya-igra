@@ -48,9 +48,9 @@ async function createRoom(request: Request, ctx: WorkerContext): Promise<Respons
   } catch (reason) {
     if (isZodError(reason)) {
       const rawPack = (rawBody as { pack?: unknown } | null)?.pack as GamePack;
-      const packIssue = reason.issues.some((issue) => issue.path[0] === 'pack')
-        ? describePackError(rawPack, reason).message
-        : null;
+      const packKeys = new Set(['pack', 'rounds', 'themes', 'questions', 'title', 'description', 'metadata']);
+      const touchesPack = Boolean(rawPack) && reason.issues.some((issue) => packKeys.has(String(issue.path[0])));
+      const packIssue = touchesPack && rawPack ? describePackError(rawPack, reason).message : null;
       return Response.json({ error: packIssue ?? 'Проверьте имя, настройки и пакет вопросов' }, { status: 400 });
     }
     if (reason instanceof Error) return Response.json({ error: reason.message }, { status: 400 });
