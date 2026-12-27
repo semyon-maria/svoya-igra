@@ -11,9 +11,10 @@ const mediaSchema = z.object({
 
 const questionSchema = z.object({
   id: z.string().min(1).max(100),
-  kind: z.enum(['normal', 'auction', 'cat', 'choice', 'noRisk']),
+  kind: z.enum(['normal', 'auction', 'cat', 'choice', 'noRisk', 'all']),
   options: z.array(z.string().trim().min(1).max(500)).min(4).max(8).optional(),
   price: z.number().int().positive().max(1_000_000),
+  timerSeconds: z.number().int().min(1).max(3600).optional(),
   questionText: z.string().trim().min(1).max(20_000),
   questionMedia: mediaSchema.optional(),
   answerText: z.string().trim().min(1, 'answerText не должен быть пустым').max(20_000),
@@ -130,6 +131,7 @@ export function describePackError(pack: GamePack, reason: unknown): PackIssue {
     answerText: 'правильный ответ',
     acceptedAnswers: 'допустимые ответы (до 30 штук, каждый до 500 символов)',
     price: 'стоимость (целое число от 1 до 1 000 000)',
+    timerSeconds: 'индивидуальный таймер (целое число от 1 до 3600 секунд или пустое поле)',
     options: 'варианты ответа (от 4 до 8)',
     tags: 'теги (до 20 штук, каждый до 40 символов)',
     themes: 'темы (от 1 до 30)',

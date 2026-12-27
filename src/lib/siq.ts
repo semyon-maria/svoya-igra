@@ -64,7 +64,8 @@ export async function createSiqPackage(pack: GamePack): Promise<Uint8Array> {
     const type = question.kind === 'normal' ? '' : ` type="${question.kind}"`;
     const answers = [question.answerText, ...question.acceptedAnswers].map((answer) => `<answer>${xml(answer)}</answer>`).join('');
     const answerMedia = question.answerMedia ? `<answerMedia>${mediaAtom(question.answerMedia)}</answerMedia>` : '';
-    return `<question price="${question.price}"${type}><scenario><atom type="text">${xml(question.questionText)}</atom>${mediaAtom(question.questionMedia)}</scenario><right>${answers}</right>${answerMedia}</question>`;
+    const timer = question.timerSeconds !== undefined ? ` timerSeconds="${question.timerSeconds}"` : '';
+    return `<question price="${question.price}"${type}${timer}><scenario><atom type="text">${xml(question.questionText)}</atom>${mediaAtom(question.questionMedia)}</scenario><right>${answers}</right>${answerMedia}</question>`;
   }).join('')}</questions></theme>`).join('')}</themes></round>`).join('');
   files['content.xml'] = strToU8(`<?xml version="1.0" encoding="utf-8"?>\n<package name="${xml(manifest.title)}" xmlns="http://vladimirkhil.com/ygpackage3.0.xsd"><rounds>${rounds}</rounds></package>`);
   files[manifestName] = strToU8(JSON.stringify(manifest));
@@ -208,11 +209,12 @@ export async function importSiq(data: Uint8Array): Promise<GamePack> {
               const mediaAtom = atoms.find((atom) => atomKind(object(atom).type));
               const answerMediaNode = object(question.answerMedia).atom ?? object(question.answerMedia);
               const rawKind = String(question.type ?? question.typeName ?? '').toLowerCase();
-              const parsedKind: QuestionKind = rawKind.includes('auction') || rawKind.includes('аукцион') ? 'auction' : rawKind.includes('cat') || rawKind.includes('кот') ? 'cat' : 'normal';
+              const parsedKind: QuestionKind = rawKind.includes('auction') || rawKind.includes('аукцион') ? 'auction' : rawKind.includes('cat') || rawKind.includes('кот') ? 'cat' : rawKind === 'all' || rawKind.includes('для всех') ? 'all' : 'normal';
               const kind: QuestionKind = isFinalRound ? 'normal' : parsedKind;
               return {
                 id: crypto.randomUUID(), kind,
                 price: Math.max(1, Math.round(Number(question.price) || (questionIndex + 1) * 100)),
+                ...(question.timerSeconds !== undefined ? { timerSeconds: Math.round(Number(question.timerSeconds)) } : {}),
                 questionText: questionText || (mediaAtom ? 'Медиавопрос' : 'Вопрос без текста'),
                 questionMedia: makeMedia(mediaAtom, files),
                 answerText: answerText(question.right),

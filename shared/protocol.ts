@@ -5,7 +5,7 @@ import { defaultRoomSettings, type FeatureSettings, type RoomSettings } from './
 
 const commandTypes = [
   'start', 'select', 'openBuzz', 'buzz', 'verdict', 'submitAnswer', 'finalVerdict', 'reveal', 'next', 'pause', 'resume', 'skip',
-  'adjustScore', 'undoVerdict', 'duel', 'placeStake', 'passCat', 'submitWritten', 'features', 'settings', 'resolveBuzz', 'appeal', 'soundPrank', 'addBot', 'removeBot', 'bot', 'ping',
+  'adjustScore', 'scoreAll', 'undoVerdict', 'duel', 'placeStake', 'passCat', 'submitWritten', 'features', 'settings', 'resolveBuzz', 'appeal', 'soundPrank', 'addBot', 'removeBot', 'bot', 'ping',
 ] as const;
 
 const featuresSchema = z.object({

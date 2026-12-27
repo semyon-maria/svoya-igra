@@ -331,11 +331,15 @@ em { font-style: normal; }
 .question-form-heading > button { width: 44px; height: 44px; flex-shrink: 0; display: grid; place-items: center; border: 1px solid var(--error); border-radius: 8px; background: #fff0ed; color: var(--error); cursor: pointer; }
 .question-form-heading > button:disabled { opacity: .3; cursor: not-allowed; }
 .question-meta { display: grid; grid-template-columns: 144px minmax(0, 1fr); gap: 16px; margin-bottom: 24px; }
+.question-meta > label:last-child { grid-column: 1 / -1; }
+.question-timer-help { margin: -12px 0 20px !important; }
 .editor-field { display: flex; flex-direction: column; gap: 8px; margin: 16px 0; }
 .editor-field > span, .field-label { color: var(--ink); font-size: 12px; line-height: 16px; font-weight: 600; }
 .editor-field small { color: var(--text-muted); font-weight: 400; }
 .editor-field textarea { resize: vertical; line-height: 24px; }
 .media-picker { margin: 16px 0 24px; }
+.question-paste-hint { margin: -8px 0 20px; }
+.question-paste-hint kbd { display: inline-block; padding: 1px 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; background: var(--paper-strong); color: var(--ink); font-family: inherit; font-size: 11px; }
 .media-drop { min-height: 96px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; margin-top: 8px; padding: 16px; border: 1px dashed #8f8779; border-radius: 8px; background: var(--paper); color: var(--text-muted); cursor: pointer; transition: background-color 300ms var(--motion), border-color 300ms var(--motion); }
 .media-drop:hover { border-color: var(--accent); background: var(--accent-soft); }
 .media-drop > span { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: 14px; line-height: 20px; font-weight: 600; }
@@ -1445,4 +1449,40 @@ body:has(.lobby-shell) { background: #151615; }
   .game-shell .answering-player { padding: 14px 18px; }
   .game-shell .answering-player h2 { margin-top: 6px; font-size: 24px; line-height: 30px; }
   .game-shell .verdict-controls button { min-height: 48px; }
+}
+
+
+/* Общий вопрос: ручное начисление разных баллов ведущим */
+.all-question-notice { border-color: #8a7452; background: #2b271f; color: #f0ede5; }
+.all-question-notice > svg { color: #e1bd7d; }
+.all-question-notice span { color: #d8cbb5; }
+.editor-all-note { border-color: #8a7452; background: rgba(138, 116, 82, .1); }
+.editor-all-note > svg { color: #8a7452; }
+.group-score-backdrop { position: fixed; z-index: 70; inset: 0; display: grid; place-items: center; padding: 20px; background: rgba(10,11,10,.86); backdrop-filter: blur(8px); }
+.group-score-dialog { position: relative; width: min(580px, 100%); max-height: calc(100dvh - 40px); overflow-y: auto; padding: 30px; border: 1px solid #5c5d55; border-radius: 20px; background: #20211f; box-shadow: 0 24px 80px rgba(0,0,0,.45); color: #f0ede5; text-align: left; }
+.group-score-close { position: absolute; top: 16px; right: 16px; }
+.group-score-dialog h2 { margin: 14px 40px 8px 0; font-size: 28px; line-height: 34px; letter-spacing: -.6px; }
+.group-score-dialog > p { margin: 0 0 20px; color: #c7c7c7; font-size: 14px; line-height: 20px; }
+.group-score-players { display: grid; gap: 10px; }
+.group-score-player { display: grid; grid-template-columns: minmax(0, 1fr) 120px; align-items: center; gap: 16px; min-height: 68px; padding: 10px 12px 10px 16px; border: 1px solid var(--ink-line); border-radius: 12px; background: #191a18; }
+.group-score-player b, .group-score-player small { display: block; }
+.group-score-player b { overflow-wrap: anywhere; font-size: 15px; line-height: 20px; }
+.group-score-player small { margin-top: 3px; color: #c7c7c7; font-size: 12px; line-height: 16px; }
+.group-score-player input { width: 100%; min-height: 46px; padding: 8px 10px; border: 1px solid #76776f; border-radius: 8px; background: #11120f; color: #f0ede5; font: inherit; font-size: 18px; font-weight: 700; text-align: right; }
+.group-score-player input:focus { border-color: var(--accent); }
+.group-score-dialog .group-score-error { margin: 14px 0 0; color: #f0a3a3; }
+.group-score-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }
+.group-score-actions button { min-height: 46px; cursor: pointer; }
+.group-score-actions .secondary-button { border: 1px solid #5c5d55; background: #2b2c29; color: #f0ede5; }
+.group-score-actions .secondary-button:hover { background: #363732; }
+.group-score-actions button:disabled { cursor: not-allowed; }
+.group-score-player input { appearance: textfield; }
+.group-score-player input::-webkit-outer-spin-button, .group-score-player input::-webkit-inner-spin-button { margin: 0; appearance: none; }
+@media (max-width: 650px) {
+  .group-score-backdrop { padding: 12px; }
+  .group-score-dialog { max-height: calc(100dvh - 24px); padding: 24px 16px 18px; border-radius: 16px; }
+  .group-score-dialog h2 { font-size: 24px; line-height: 30px; }
+  .group-score-player { grid-template-columns: minmax(0, 1fr) 100px; gap: 10px; padding-left: 12px; }
+  .group-score-actions { flex-direction: column-reverse; }
+  .group-score-actions button { width: 100%; }
 }

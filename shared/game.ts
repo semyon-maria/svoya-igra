@@ -16,6 +16,7 @@ export type GamePhase =
   | 'buzzOpen'
   | 'answering'
   | 'answerReveal'
+  | 'groupScoring'
   | 'blitz'
   | 'final'
   | 'results'
@@ -255,12 +256,12 @@ function clearQuestionTimers(): QuestionTimers {
   return { readingEndsAt: null, buzzStartedAt: null, buzzEndsAt: null, earlyBuzzPlayerIds: [], answerEndsAt: null, revealEndsAt: null };
 }
 
-function openQuestionTimers(settings: RoomSettings): QuestionTimers {
+function openQuestionTimers(settings: RoomSettings, timerSeconds?: number): QuestionTimers {
   const openedAt = Date.now();
   return {
     readingEndsAt: null,
     buzzStartedAt: openedAt,
-    buzzEndsAt: openedAt + settings.buzzSeconds * 1000,
+    buzzEndsAt: openedAt + (timerSeconds ?? settings.buzzSeconds) * 1000,
     earlyBuzzPlayerIds: [],
     answerEndsAt: null,
     revealEndsAt: null,
@@ -272,7 +273,9 @@ function revealTimer(state: GameState): number | null {
 }
 
 function answerTimer(state: GameState): number | null {
-  return currentQuestion(state)?.kind === 'choice' ? Date.now() + 25_000 : null;
+  const question = currentQuestion(state);
+  if (question?.timerSeconds !== undefined) return Date.now() + question.timerSeconds * 1000;
+  return question?.kind === 'choice' ? Date.now() + 25_000 : null;
 }
 
 export function normalizeGameState(state: GameState): GameState {
@@ -370,13 +373,14 @@ export function buzz(state: GameState, playerId: string, actionId: string, recei
 
 function reveal(state: GameState, actionId: string): GameState {
   if (!state.currentQuestionId || !['questionPreview', 'reading', 'buzzOpen', 'answering'].includes(state.phase)) return state;
+  const isGroupQuestion = currentQuestion(state)?.kind === 'all';
   return changed(state, actionId, {
-    phase: 'answerReveal',
+    phase: isGroupQuestion ? 'groupScoring' : 'answerReveal',
     pack: markPlayed(state, state.currentQuestionId),
     buzz: null,
     lastVerdict: null,
     ...clearQuestionTimers(),
-    revealEndsAt: revealTimer(state),
+    revealEndsAt: isGroupQuestion ? null : revealTimer(state),
   });
 }
 
@@ -465,7 +469,7 @@ function resolveWrong(state: GameState, actionId: string, playerId: string): Gam
       buzz: null,
       lastVerdict: before,
       appeals: [],
-      ...(finished ? clearQuestionTimers() : openQuestionTimers(state.settings)),
+      ...(finished ? clearQuestionTimers() : openQuestionTimers(state.settings, question.timerSeconds)),
     });
   }
 
@@ -495,7 +499,7 @@ function resolveWrong(state: GameState, actionId: string, playerId: string): Gam
     streaks: question.kind === 'normal' ? { ...state.streaks, [playerId]: 0 } : state.streaks,
     lastVerdict: before,
     appeals: [],
-    ...(finished ? clearQuestionTimers() : openQuestionTimers(state.settings)),
+    ...(finished ? clearQuestionTimers() : openQuestionTimers(state.settings, question.timerSeconds)),
     ...(finished ? { revealEndsAt: revealTimer(state) } : {}),
     log: [...state.log, `${playerId}: ${penalty > 0 ? `−${penalty}` : '0'}`],
   });
@@ -636,6 +640,8 @@ export function applyCommand(state: GameState, command: GameCommand): GameState 
       lastVerdict: null,
       ...clearQuestionTimers(),
       readingEndsAt: phase === 'reading' ? Date.now() + readingDuration(found.question, state.settings) : null,
+      answerEndsAt: phase === 'final' && found.question.timerSeconds !== undefined ? Date.now() + found.question.timerSeconds * 1000 : null,
+      buzzEndsAt: found.question.kind === 'all' && found.question.timerSeconds !== undefined ? Date.now() + found.question.timerSeconds * 1000 : null,
     });
   }
   if (command.type === 'duel') {
@@ -671,6 +677,15 @@ export function applyCommand(state: GameState, command: GameCommand): GameState 
     const question = currentQuestion(state);
     if (!isHost || !['questionPreview', 'reading'].includes(state.phase) || !question) return state;
     if (!command.force && ['normal', 'choice'].includes(question.kind) && state.phase === 'reading' && state.settings.falseStarts && Date.now() < (state.readingEndsAt ?? 0)) return state;
+    if (question.kind === 'all') {
+      return changed(state, command.actionId, {
+        phase: 'groupScoring',
+        pack: markPlayed(state, state.currentQuestionId!),
+        buzz: null,
+        lastVerdict: null,
+        ...clearQuestionTimers(),
+      });
+    }
     if (question.kind === 'noRisk') {
       const playerId = state.forcedPlayerId ?? state.activePlayerId;
       if (!state.players.some((player) => player.id === playerId)) return state;
@@ -678,21 +693,27 @@ export function applyCommand(state: GameState, command: GameCommand): GameState 
         phase: 'answering',
         buzz: { playerId, receivedAt: Date.now() },
         ...clearQuestionTimers(),
-        buzzEndsAt: Date.now() + 15_000,
+        ...(question.timerSeconds !== undefined
+          ? { answerEndsAt: Date.now() + question.timerSeconds * 1000 }
+          : { buzzEndsAt: Date.now() + 15_000 }),
       });
     }
     if (question.kind === 'cat') {
       const playerId = state.forcedPlayerId ?? state.activePlayerId;
       if (!state.players.some((player) => player.id === playerId)) return state;
-      return changed(state, command.actionId, { phase: 'answering', buzz: { playerId, receivedAt: Date.now() } });
+      return changed(state, command.actionId, {
+        phase: 'answering', buzz: { playerId, receivedAt: Date.now() }, ...clearQuestionTimers(), answerEndsAt: answerTimer(state),
+      });
     }
     if (question.kind === 'auction') {
       const playerId = [...state.players].sort((a, b) => (state.stakes[b.id] ?? 0) - (state.stakes[a.id] ?? 0))[0]?.id ?? state.activePlayerId;
-      return changed(state, command.actionId, { phase: 'answering', buzz: { playerId, receivedAt: Date.now() } });
+      return changed(state, command.actionId, {
+        phase: 'answering', buzz: { playerId, receivedAt: Date.now() }, ...clearQuestionTimers(), answerEndsAt: answerTimer(state),
+      });
     }
     return changed(state, command.actionId, {
       phase: 'buzzOpen',
-      ...openQuestionTimers(state.settings),
+      ...openQuestionTimers(state.settings, question.timerSeconds),
     });
   }
   if (command.type === 'resolveBuzz') {
@@ -770,7 +791,7 @@ export function applyCommand(state: GameState, command: GameCommand): GameState 
       buzzEndsAt: state.pausedTiming?.buzzRemaining != null ? now + state.pausedTiming.buzzRemaining : state.buzzEndsAt,
       answerEndsAt: state.pausedTiming?.answerRemaining != null ? now + state.pausedTiming.answerRemaining : state.answerEndsAt,
       buzzStartedAt: state.pausedTiming?.buzzRemaining != null && state.buzzStartedAt
-        ? now - (state.settings.buzzSeconds * 1000 - state.pausedTiming.buzzRemaining) : state.buzzStartedAt,
+        ? now - ((currentQuestion(state)?.timerSeconds ?? state.settings.buzzSeconds) * 1000 - state.pausedTiming.buzzRemaining) : state.buzzStartedAt,
       blitz: state.pausedFrom === 'blitz' && state.blitz && state.pausedTiming?.blitzRemaining != null
         ? { ...state.blitz, startedAt: now + state.pausedTiming.blitzRemaining - 15_000 }
         : state.blitz,
@@ -782,6 +803,24 @@ export function applyCommand(state: GameState, command: GameCommand): GameState 
     const player = state.players.find((item) => item.id === command.playerId);
     if (!player) return state;
     return changed(state, command.actionId, { players: setScore(state.players, player.id, player.score + command.delta) });
+  }
+  if (command.type === 'scoreAll') {
+    if (!isHost || state.phase !== 'groupScoring' || currentQuestion(state)?.kind !== 'all') return state;
+    const playerIds = new Set(state.players.map((player) => player.id));
+    const entries = Object.entries(command.deltas);
+    if (entries.length !== state.players.length || entries.some(([playerId, delta]) => !playerIds.has(playerId) || !Number.isInteger(delta))) return state;
+    const players = state.players.map((player) => ({ ...player, score: player.score + command.deltas[player.id]! }));
+    const changes = entries.filter(([, delta]) => delta !== 0)
+      .map(([playerId, delta]) => `${playerId}: ${delta > 0 ? '+' : '−'}${Math.abs(delta)}`);
+    return changed(state, command.actionId, {
+      players,
+      phase: 'answerReveal',
+      appeals: [],
+      lastVerdict: null,
+      ...clearQuestionTimers(),
+      revealEndsAt: revealTimer(state),
+      log: [...state.log, ...changes],
+    });
   }
   if (command.type === 'undoVerdict') {
     if (!isHost || state.phase !== 'answerReveal' || !state.lastVerdict || !state.currentQuestionId || state.lastVerdict.questionId !== state.currentQuestionId) return state;
@@ -798,7 +837,7 @@ export function applyCommand(state: GameState, command: GameCommand): GameState 
       duel: previous.duel ?? null,
       phase: 'answering',
       ...clearQuestionTimers(),
-      answerEndsAt: currentQuestion(state)?.kind === 'choice' && !previous.buzz?.answer ? Date.now() + 25_000 : null,
+      answerEndsAt: !previous.buzz?.answer ? answerTimer(state) : null,
       lastVerdict: null,
     });
   }
@@ -860,6 +899,7 @@ function fillBotBlitzAnswers(state: GameState): GameState {
  * Ближайший абсолютный серверный дедлайн текущей фазы (или null, если фаза ждёт действия человека).
  */
 export function nextGameDeadline(state: GameState): number | null {
+  if (state.phase === 'questionPreview' && currentQuestion(state)?.kind === 'all') return state.buzzEndsAt ?? null;
   if (state.phase === 'reading') return state.readingEndsAt ?? null;
   if (state.phase === 'buzzOpen') {
     const candidates = [state.buzzEndsAt];
@@ -871,6 +911,7 @@ export function nextGameDeadline(state: GameState): number | null {
   }
   if (state.phase === 'answering') return state.buzzEndsAt ?? state.answerEndsAt;
   if (state.phase === 'answerReveal') return state.settings.manualAdvance ? null : state.revealEndsAt;
+  if (state.phase === 'final') return state.answerEndsAt ?? null;
   if (state.phase === 'blitz' && state.blitz?.startedAt) return state.blitz.startedAt + 15_000;
   return null;
 }
@@ -888,6 +929,9 @@ export function advanceByTime(state: GameState, now: number): GameState {
     // Для noRisk openBuzz сразу переводит в ответ выбранного игрока.
     return run('openBuzz');
   }
+  if (state.phase === 'questionPreview' && currentQuestion(state)?.kind === 'all' && state.buzzEndsAt !== null && now >= state.buzzEndsAt) {
+    return run('openBuzz');
+  }
   if (state.phase === 'buzzOpen') {
     if (state.settings.buzzMode === 'randomEarly' && state.earlyBuzzPlayerIds.length > 0
       && now >= (state.buzzStartedAt ?? 0) + 300) {
@@ -903,6 +947,7 @@ export function advanceByTime(state: GameState, now: number): GameState {
   if (state.phase === 'answerReveal' && !state.settings.manualAdvance && state.revealEndsAt !== null && now >= state.revealEndsAt) {
     return run('next');
   }
+  if (state.phase === 'final' && state.answerEndsAt !== null && now >= state.answerEndsAt) return run('next');
   if (state.phase === 'blitz' && state.blitz && now >= state.blitz.startedAt + 15_000) {
     return run('next');
   }

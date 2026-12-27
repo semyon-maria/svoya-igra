@@ -269,3 +269,56 @@ describe('Звуковой розыгрыш и справка', () => {
     expect(send).toHaveBeenCalledWith('openBuzz', { force: true });
   });
 });
+
+
+describe('Окно баллов для общего вопроса', () => {
+  it('позволяет ведущему вписать разные баллы каждому игроку', () => {
+    const send = vi.fn(() => 'score-action');
+    let state = started();
+    const target = state.pack.rounds[0]!.themes[0]!.questions[0]!;
+    target.kind = 'all';
+    state = applyCommand(state, { type: 'select', actorId: 'host', actionId: 'all-ui-select', questionId: target.id });
+    state = applyCommand(state, { type: 'openBuzz', actorId: 'host', actionId: 'all-ui-open' });
+
+    renderGame(state, 'host', send);
+    expect(screen.getByRole('dialog', { name: 'Кому сколько баллов?' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Баллы: Алекс'), { target: { value: '350' } });
+    fireEvent.change(screen.getByLabelText('Баллы: Мария'), { target: { value: '-50' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Применить баллы' }));
+
+    expect(send).toHaveBeenCalledWith('scoreAll', { deltas: { friend: 350, second: -50 } });
+    expect(screen.queryByRole('dialog', { name: 'Кому сколько баллов?' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Начислить баллы игрокам' })).toBeInTheDocument();
+  });
+
+  it('не отправляет нецелые или пустые значения', () => {
+    const send = vi.fn();
+    let state = started();
+    const target = state.pack.rounds[0]!.themes[0]!.questions[0]!;
+    target.kind = 'all';
+    state = applyCommand(state, { type: 'select', actorId: 'host', actionId: 'all-invalid-select', questionId: target.id });
+    state = applyCommand(state, { type: 'openBuzz', actorId: 'host', actionId: 'all-invalid-open' });
+
+    renderGame(state, 'host', send);
+    fireEvent.change(screen.getByLabelText('Баллы: Алекс'), { target: { value: '10.5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Применить баллы' }));
+    expect(send).not.toHaveBeenCalledWith('scoreAll', expect.anything());
+    expect(screen.getByRole('alert')).toHaveTextContent(/целое число/);
+  });
+});
+
+
+it('показывает индивидуальный таймер вопроса вместо общего', () => {
+  let state = started();
+  const target = state.pack.rounds[0]!.themes[0]!.questions[0]!;
+  target.timerSeconds = 12;
+  state.settings.buzzSeconds = 30;
+  state = applyCommand(state, { type: 'select', actorId: 'host', actionId: 'timer-ui-select', questionId: target.id });
+  state.readingEndsAt = Date.now() - 1;
+  state = applyCommand(state, { type: 'openBuzz', actorId: 'host', actionId: 'timer-ui-open' });
+  expect(state.buzzEndsAt).toBe(Date.now() + 12_000);
+  state = applyCommand(state, { type: 'buzz', actorId: 'friend', actionId: 'timer-ui-buzz', receivedAt: Date.now() });
+  state.buzz = { ...state.buzz!, answer: target.answerText };
+  renderGame(state, 'host');
+  expect(screen.getByRole('timer')).toHaveAttribute('aria-label', 'Время на ответ: 12 секунд');
+});

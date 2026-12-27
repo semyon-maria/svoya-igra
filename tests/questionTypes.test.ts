@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chooseBotAnswer } from '../shared/bots';
-import { applyCommand, buzz, createGame, selectPublicState } from '../shared/game';
+import { applyCommand, buzz, createGame, nextGameDeadline, selectPublicState } from '../shared/game';
 import { validatePack } from '../shared/pack';
 import type { GamePack, Question } from '../shared/types';
 import { defaultFeatures, defaultRoomSettings } from '../shared/types';
@@ -20,6 +20,14 @@ function noRiskQuestion(): Question {
     id: 'norisk-1', kind: 'noRisk', price: 200,
     questionText: 'Какого цвета море в песне?',
     answerText: 'Синее', acceptedAnswers: [], played: false,
+  };
+}
+
+function allQuestion(): Question {
+  return {
+    id: 'all-1', kind: 'all', price: 400,
+    questionText: 'Назовите как можно больше столиц Европы',
+    answerText: 'Париж, Берлин, Рим, Мадрид и другие', acceptedAnswers: [], played: false,
   };
 }
 
@@ -128,5 +136,46 @@ describe('Варианты ответа и вопросы без риска', ()
     const wrong = chooseBotAnswer(question, 0, () => 0.01);
     expect(question.options).toContain(wrong);
     expect(wrong).not.toBe('Токио');
+  });
+});
+
+
+describe('Вопрос для всех с ручным начислением', () => {
+  it('валидируется в обычном раунде и не запускает сигналы игроков', () => {
+    expect(() => validatePack(packWith([allQuestion()]))).not.toThrow();
+    let state = gameOn(allQuestion());
+    expect(state.phase).toBe('questionPreview');
+    expect(applyCommand(state, { type: 'buzz', actorId: 'p1', actionId: 'all-buzz', receivedAt: Date.now() })).toBe(state);
+
+    state = applyCommand(state, { type: 'openBuzz', actorId: 'host', actionId: 'all-open' });
+    expect(state.phase).toBe('groupScoring');
+    expect(state.players.map((player) => player.score)).toEqual([500, 0]);
+    expect(state.pack.rounds[0]!.themes[0]!.questions[0]!.played).toBe(true);
+    expect(selectPublicState(state, 'p2').pack.rounds[0]!.themes[0]!.questions[0]!.answerText).toBe('Париж, Берлин, Рим, Мадрид и другие');
+  });
+
+  it('применяет разные баллы один раз и только по команде ведущего', () => {
+    let state = gameOn(allQuestion());
+    state = applyCommand(state, { type: 'openBuzz', actorId: 'host', actionId: 'all-open-score' });
+    const command = { type: 'scoreAll' as const, actorId: 'host', actionId: 'all-score', deltas: { p1: 250, p2: -100 } };
+
+    expect(applyCommand(state, { ...command, actorId: 'p1' })).toBe(state);
+    expect(applyCommand(state, { ...command, deltas: { p1: 250 } })).toBe(state);
+    expect(applyCommand(state, { ...command, deltas: { p1: 250.5, p2: -100 } })).toBe(state);
+
+    state = applyCommand(state, command);
+    expect(state.phase).toBe('answerReveal');
+    expect(state.players.map((player) => player.score)).toEqual([750, -100]);
+    expect(applyCommand(state, command)).toBe(state);
+    expect(state.players.map((player) => player.score)).toEqual([750, -100]);
+  });
+
+  it('ждёт ручного начисления даже при автоматическом переходе', () => {
+    let state = gameOn(allQuestion());
+    state.settings.manualAdvance = false;
+    state = applyCommand(state, { type: 'reveal', actorId: 'host', actionId: 'all-reveal' });
+    expect(state.phase).toBe('groupScoring');
+    expect(state.revealEndsAt).toBeNull();
+    expect(nextGameDeadline(state)).toBeNull();
   });
 });

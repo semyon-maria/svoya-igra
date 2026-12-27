@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Check, Download, FileUp, Play, Plus, Save, ShieldCheck, Trash2 } from '../icons';
+import { useEffect, useRef, useState, type ClipboardEvent as ReactClipboardEvent } from 'react';
+import { ArrowLeft, Check, Download, FileUp, Play, Plus, Save, ShieldCheck, Trash2, UsersRound } from '../icons';
 import { Link, useNavigate } from 'react-router';
 import type { GamePack, Question, Theme } from '../../shared/types';
 import { describePackError, validatePack } from '../../shared/pack';
 import { Brand } from '../components/Brand';
 import { MediaPicker } from '../components/MediaPicker';
+import { createMediaFromFile } from '../lib/mediaFile';
 import { PackTree } from '../components/editor/PackTree';
 import { PackMetadataForm } from '../components/editor/PackMetadataForm';
 import { emptyMetadata } from '../lib/packMetadata';
@@ -31,6 +32,7 @@ export function PackEditorPage() {
   const [exporting, setExporting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [pasteMediaError, setPasteMediaError] = useState('');
   const navigate = useNavigate();
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const packRef = useRef(pack);
@@ -79,6 +81,19 @@ export function PackEditorPage() {
   const updateQuestion = (changes: Partial<Question>) => updatePack((draft) => {
     Object.assign(draft.rounds[roundIndex]!.themes[themeIndex]!.questions[questionIndex]!, changes);
   });
+  const pasteQuestionImage = (event: ReactClipboardEvent<HTMLDivElement>) => {
+    const item = Array.from(event.clipboardData.items).find((entry) => entry.kind === 'file' && entry.type.startsWith('image/'));
+    const file = item?.getAsFile() ?? Array.from(event.clipboardData.files).find((candidate) => candidate.type.startsWith('image/'));
+    if (!file) return;
+    event.preventDefault();
+    const result = createMediaFromFile(file);
+    if (!result.media) {
+      setPasteMediaError(result.error ?? 'Не удалось вставить изображение.');
+      return;
+    }
+    setPasteMediaError('');
+    updateQuestion({ questionMedia: result.media });
+  };
   const select = (round: number, theme: number, question: number) => { setRoundIndex(round); setThemeIndex(theme); setQuestionIndex(question); };
   const changeQuestionKind = (kind: Question['kind']) => {
     if (round.kind === 'final') kind = 'normal';
@@ -252,14 +267,25 @@ export function PackEditorPage() {
               {round.kind !== 'final' && <>
                 <option value="choice">Варианты ответа (4–8)</option>
                 <option value="noRisk">Без риска</option>
+                <option value="all">Для всех · разные баллы</option>
                 <option value="auction">Аукцион</option>
                 <option value="cat">Кот в мешке</option>
               </>}
             </select></label>
+            <label>Таймер перед ответом, сек<input aria-label="Индивидуальный таймер в секундах" type="number" min={1} max={3600} step={1} placeholder="Общий таймер" value={question.timerSeconds ?? ''} onChange={(event) => {
+              const value = event.target.value;
+              updateQuestion({ timerSeconds: value === '' ? undefined : Math.max(1, Math.min(3600, Math.round(Number(value)))) });
+            }} /></label>
           </div>
-          <label className="editor-field"><span>Текст вопроса</span><textarea rows={5} maxLength={20000} value={question.questionText} onChange={(event) => updateQuestion({ questionText: event.target.value })} placeholder="Что нужно спросить у игроков?" /></label>
-          <MediaPicker label="Медиа вопроса" value={question.questionMedia} onChange={(questionMedia) => updateQuestion({ questionMedia })} />
+          <p className="answer-help question-timer-help">Необязательно. Впишите от 1 до 3600 секунд — это время заменит общее время на сигнал и стандартный таймер ответа только для этого вопроса. Оставьте пустым, чтобы использовать настройки комнаты.</p>
+          <div className="question-paste-area" onPaste={pasteQuestionImage}>
+            <label className="editor-field"><span>Текст вопроса</span><textarea rows={5} maxLength={20000} value={question.questionText} onChange={(event) => updateQuestion({ questionText: event.target.value })} placeholder="Что нужно спросить у игроков?" /></label>
+            <MediaPicker label="Медиа вопроса" value={question.questionMedia} onChange={(questionMedia) => { setPasteMediaError(''); updateQuestion({ questionMedia }); }} />
+            <p className="answer-help question-paste-hint"><strong>Быстро с фото:</strong> скопируйте картинку или сделайте скриншот и нажмите <kbd>Ctrl</kbd>+<kbd>V</kbd> в поле текста вопроса. Файл скачивать не нужно.</p>
+            {pasteMediaError && <p className="form-error media-error" role="alert">{pasteMediaError}</p>}
+          </div>
           {question.kind === 'noRisk' && <div className="editor-no-risk-note"><ShieldCheck /><p><strong>Верный ответ приносит номинал.</strong> Ошибка или отказ от ответа — 0 очков, штрафа нет. Вопрос автоматически получает игрок, который его выбрал (или активный игрок, если выбрал ведущий).</p></div>}
+          {question.kind === 'all' && <div className="editor-no-risk-note editor-all-note"><UsersRound /><p><strong>Отвечают все игроки, баллы начисляет ведущий.</strong> После показа правильного ответа откроется окно со списком игроков. Для каждого можно указать своё изменение счёта: положительное, отрицательное или 0. Номинал вопроса остаётся ориентиром и не начисляется автоматически.</p></div>}
           <div className="answer-divider"><Check /> ПРАВИЛЬНЫЙ ОТВЕТ</div>
           {question.kind === 'choice' ? <div className="options-editor">
             <p className="answer-help">Добавьте от 4 до 8 вариантов и выберите один правильный. Игрок увидит варианты во время чтения, а после сигнала нажмёт нужный.</p>

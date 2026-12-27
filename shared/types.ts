@@ -8,13 +8,14 @@ export interface MediaRef {
   title?: string;
 }
 
-export type QuestionKind = 'normal' | 'auction' | 'cat' | 'choice' | 'noRisk';
+export type QuestionKind = 'normal' | 'auction' | 'cat' | 'choice' | 'noRisk' | 'all';
 
 export interface Question {
   id: string;
   kind: QuestionKind;
   options?: string[];
   price: number;
+  timerSeconds?: number;
   questionText: string;
   questionMedia?: MediaRef;
   answerText: string;

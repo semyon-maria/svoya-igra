@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { FileAudio, FileImage, FileVideo, Trash2, Upload } from '../icons';
-import type { MediaKind, MediaRef } from '../../shared/types';
+import type { MediaRef } from '../../shared/types';
+import { createMediaFromFile } from '../lib/mediaFile';
 
 interface MediaPickerProps {
   label: string;
@@ -8,23 +9,17 @@ interface MediaPickerProps {
   onChange: (media: MediaRef | undefined) => void;
 }
 
-const MAX_MEDIA_BYTES = 6 * 1024 * 1024;
-
 export function MediaPicker({ label, value, onChange }: MediaPickerProps) {
   const [error, setError] = useState('');
   const select = (file?: File) => {
     setError('');
     if (!file) return;
-    const kind: MediaKind | null = file.type.startsWith('image/') ? 'image' : file.type.startsWith('audio/') ? 'audio' : file.type.startsWith('video/') ? 'video' : null;
-    if (!kind) {
-      setError('Поддерживаются только изображения, аудио и видео файлы.');
+    const result = createMediaFromFile(file);
+    if (!result.media) {
+      setError(result.error ?? 'Не удалось добавить файл.');
       return;
     }
-    if (file.size > MAX_MEDIA_BYTES) {
-      setError(`Файл «${file.name}» больше 6 МБ — сожмите его перед загрузкой.`);
-      return;
-    }
-    onChange({ id: crypto.randomUUID(), kind, src: URL.createObjectURL(file), mime: file.type, title: file.name });
+    onChange(result.media);
   };
   return (
     <div className="media-picker">

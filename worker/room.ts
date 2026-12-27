@@ -846,6 +846,12 @@ export class GameRoom extends DurableObject {
       case 'skip': return { ...base, type: 'skip' };
       case 'adjustScore': return typeof payload.playerId === 'string' && typeof payload.delta === 'number' && Number.isInteger(payload.delta)
         ? { ...base, type: 'adjustScore', playerId: payload.playerId, delta: payload.delta } : null;
+      case 'scoreAll': {
+        if (!payload.deltas || typeof payload.deltas !== 'object' || Array.isArray(payload.deltas)) return null;
+        const entries = Object.entries(payload.deltas);
+        if (entries.some(([, delta]) => typeof delta !== 'number' || !Number.isInteger(delta))) return null;
+        return { ...base, type: 'scoreAll', deltas: Object.fromEntries(entries) as Record<string, number> };
+      }
       case 'undoVerdict': return { ...base, type: 'undoVerdict' };
       case 'duel': return typeof payload.opponentId === 'string' && [100, 200, 300].includes(Number(payload.stake))
         ? { ...base, type: 'duel', opponentId: payload.opponentId, stake: Number(payload.stake) as 100 | 200 | 300 } : null;
