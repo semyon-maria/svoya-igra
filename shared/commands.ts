@@ -17,6 +17,7 @@ export type GameCommand =
   | (CommandBase & { type: 'resume' })
   | (CommandBase & { type: 'skip' })
   | (CommandBase & { type: 'adjustScore'; playerId: string; delta: number })
+  | (CommandBase & { type: 'setAvatar'; avatar: string })
   | (CommandBase & { type: 'scoreAll'; deltas: Record<string, number> })
   | (CommandBase & { type: 'undoVerdict' })
   | (CommandBase & { type: 'duel'; opponentId: string; stake: 100 | 200 | 300 })

@@ -12,6 +12,7 @@ import {
 import type { GameCommand } from '../shared/commands';
 import { createMission, type MissionId } from '../shared/missions';
 import { describePackError, validatePack } from '../shared/pack';
+import { BOT_AVATAR_POOL, isValidAvatar } from '../shared/avatars';
 import { parseClientCommand, parseFeatures, parseJoin, parseRoomSettings, type ClientCommand, type ServerEvent } from '../shared/protocol';
 import { defaultRoomSettings, type FeatureSettings, type GamePack, type MediaKind, type Question, type RoomSettings } from '../shared/types';
 
@@ -152,6 +153,7 @@ export class GameRoom extends DurableObject {
       return json(this.roomResponse(session));
     }
     if (!body.name) return error('Введите имя игрока', 400);
+    if (body.avatar !== undefined && !isValidAvatar(body.avatar)) return error('Некорректный аватар — выберите картинку из списка или небольшое фото', 400);
     if (this.room.game.phase !== 'lobby') return error('Игра уже началась', 409);
 
     const now = Date.now();
@@ -184,7 +186,7 @@ export class GameRoom extends DurableObject {
     const token = `${crypto.randomUUID()}${crypto.randomUUID()}`;
     const session: Session = { token, playerId, name: body.name, joinedAt: now, connected: false, disconnectedAt: null, lastSeen: now, lastHttpAt: null };
     this.room.sessions[token] = session;
-    this.room.game.players.push({ id: playerId, name: body.name, score: 0, connected: false });
+    this.room.game.players.push({ id: playerId, name: body.name, score: 0, connected: false, ...(body.avatar && isValidAvatar(body.avatar) ? { avatar: body.avatar } : {}) });
     this.room.game.streaks[playerId] = 0;
     if (this.room.features.missions) {
       const ids: MissionId[] = ['two-themes', 'after-error', 'high-value'];
@@ -206,7 +208,7 @@ export class GameRoom extends DurableObject {
     const playerId = crypto.randomUUID();
     const botIndex = game.players.filter((player) => player.isBot).length;
     const botSkill = [0.72, 0.58, 0.82, 0.66, 0.76, 0.62, 0.7][botIndex] ?? 0.65;
-    game.players.push({ id: playerId, name, score: 0, connected: true, isBot: true, botSkill });
+    game.players.push({ id: playerId, name, score: 0, connected: true, isBot: true, botSkill, avatar: BOT_AVATAR_POOL[botIndex % BOT_AVATAR_POOL.length] });
     game.streaks[playerId] = 0;
     if (this.room.features.missions) {
       const ids: MissionId[] = ['two-themes', 'after-error', 'high-value'];
@@ -427,7 +429,7 @@ export class GameRoom extends DurableObject {
   }
 
   private isBenignNoOp(command: ClientCommand, state: GameState): boolean {
-    if (command.type === 'buzz') return true;
+    if (command.type === 'buzz' || command.type === 'setAvatar') return true;
     if (command.type === 'openBuzz') return state.phase === 'reading' || state.phase === 'buzzOpen' || state.phase === 'answering' || state.phase === 'answerReveal';
     if (command.type === 'reveal' || command.type === 'skip') return state.phase === 'answerReveal' || state.phase === 'board';
     if (command.type === 'next') return state.phase === 'board' || state.phase === 'results' || state.phase === 'answerReveal' || state.phase === 'blitz' || state.phase === 'roundIntro';
@@ -844,6 +846,7 @@ export class GameRoom extends DurableObject {
       case 'pause': return { ...base, type: 'pause' };
       case 'resume': return { ...base, type: 'resume' };
       case 'skip': return { ...base, type: 'skip' };
+      case 'setAvatar': return typeof payload.avatar === 'string' && isValidAvatar(payload.avatar) ? { ...base, type: 'setAvatar', avatar: payload.avatar } : null;
       case 'adjustScore': return typeof payload.playerId === 'string' && typeof payload.delta === 'number' && Number.isInteger(payload.delta)
         ? { ...base, type: 'adjustScore', playerId: payload.playerId, delta: payload.delta } : null;
       case 'scoreAll': {

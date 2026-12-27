@@ -8,6 +8,8 @@ import type { ConnectionStatus } from '../client/roomClient';
 import { FeatureToggle } from '../components/FeatureToggle';
 import { PlayerCard } from '../components/PlayerCard';
 import { PackPickerDialog } from '../components/PackPickerDialog';
+import { AvatarPicker } from '../components/AvatarPicker';
+import { getSavedAvatar, saveAvatarPref } from '../../shared/avatars';
 import { RoomSettingsPanel } from '../components/RoomSettingsPanel';
 import { inviteUrl } from '../lib/api';
 
@@ -45,9 +47,17 @@ interface LobbyPageProps {
   onStart: () => void;
   onAddBot: () => void;
   onRemoveBot: (playerId: string) => void;
+  onAvatarChange?: (avatar: string) => void;
 }
 
-export function LobbyPage({ state, playerId, code, status = 'online', onFeatures, onSettings, onPack, onStart, onAddBot, onRemoveBot }: LobbyPageProps) {
+export function LobbyPage({ state, playerId, code, status = 'online', onFeatures, onSettings, onPack, onStart, onAddBot, onRemoveBot, onAvatarChange }: LobbyPageProps) {
+  const [avatarDraft, setAvatarDraft] = useState<string | null>(null);
+  useEffect(() => {
+    if (avatarDraft === null) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setAvatarDraft(null); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [avatarDraft]);
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const [packDialogOpen, setPackDialogOpen] = useState(false);
@@ -134,7 +144,7 @@ export function LobbyPage({ state, playerId, code, status = 'online', onFeatures
               <b className="players-count"><strong>{state.players.length}</strong> / 8</b>
             </div>
             <div className="players-grid">
-              {state.players.map((player, index) => <PlayerCard key={player.id} player={player} isHost={false} isCurrent={player.id === playerId} index={index} onRemove={isHost && player.isBot ? () => onRemoveBot(player.id) : undefined} />)}
+              {state.players.map((player, index) => <PlayerCard key={player.id} player={player} isHost={false} isCurrent={player.id === playerId} index={index} onRemove={isHost && player.isBot ? () => onRemoveBot(player.id) : undefined} onEditAvatar={onAvatarChange && player.id === playerId && !player.isBot ? () => setAvatarDraft(player.avatar ?? getSavedAvatar()) : undefined} />)}
               {Array.from({ length: emptySlots }, (_, index) => <div className="empty-player" key={`empty-${index}`}><span>+</span><div><b>Место свободно</b><small>Отправьте приглашение</small></div></div>)}
             </div>
             {isHost && <button className="bot-add-button" aria-label="Добавить бота" disabled={state.players.length >= 8} onClick={onAddBot}><span className="bot-add-icon"><Robot /></span><span><b>Добавить бота</b><small>{state.players.length >= 8 ? 'Все места заняты' : 'Для тренировки или недостающего игрока'}</small></span><Plus /></button>}
@@ -193,6 +203,17 @@ export function LobbyPage({ state, playerId, code, status = 'online', onFeatures
         </div>
       </main>
       {isHost && packDialogOpen && <PackPickerDialog currentPack={state.pack} onSelect={onPack} onClose={closePackDialog} />}
+      {avatarDraft !== null && <div className="avatar-modal-backdrop" onClick={() => setAvatarDraft(null)}>
+        <section className="avatar-modal" role="dialog" aria-modal="true" aria-labelledby="avatar-modal-title" onClick={(event) => event.stopPropagation()}>
+          <span className="panel-kicker">ВАШ АВАТАР</span>
+          <h2 id="avatar-modal-title">Выберите, как вас увидят друзья</h2>
+          <AvatarPicker value={avatarDraft} onChange={setAvatarDraft} />
+          <div className="avatar-modal-actions">
+            <button type="button" className="secondary-button" onClick={() => setAvatarDraft(null)}>Отмена</button>
+            <button type="button" className="primary-button" onClick={() => { onAvatarChange?.(avatarDraft); saveAvatarPref(avatarDraft); setAvatarDraft(null); }}>Сохранить аватар</button>
+          </div>
+        </section>
+      </div>}
     </div>
   );
 }

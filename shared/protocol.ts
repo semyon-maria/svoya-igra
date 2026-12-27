@@ -5,7 +5,7 @@ import { defaultRoomSettings, type FeatureSettings, type RoomSettings } from './
 
 const commandTypes = [
   'start', 'select', 'openBuzz', 'buzz', 'verdict', 'submitAnswer', 'finalVerdict', 'reveal', 'next', 'pause', 'resume', 'skip',
-  'adjustScore', 'scoreAll', 'undoVerdict', 'duel', 'placeStake', 'passCat', 'submitWritten', 'features', 'settings', 'resolveBuzz', 'appeal', 'soundPrank', 'addBot', 'removeBot', 'bot', 'ping',
+  'adjustScore', 'scoreAll', 'undoVerdict', 'duel', 'placeStake', 'passCat', 'submitWritten', 'features', 'settings', 'resolveBuzz', 'appeal', 'soundPrank', 'setAvatar', 'addBot', 'removeBot', 'bot', 'ping',
 ] as const;
 
 const featuresSchema = z.object({
@@ -57,6 +57,7 @@ const roomCreateSchema = z.object({
 const joinSchema = z.object({
   name: z.string().trim().min(1).max(24).optional(),
   token: z.string().min(16).max(200).optional(),
+  avatar: z.string().max(30_000).optional(),
 });
 
 export type ClientCommand = z.infer<typeof clientCommandSchema>;

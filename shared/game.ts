@@ -5,6 +5,7 @@ import { advanceMission, createMission, type Mission, type MissionId } from './m
 import { validatePack } from './pack';
 import { addJackpotPenalty, applyStreak, resolveDuel, scoreBlitzAnswer } from './scoring';
 import { normalizeAnswer } from './text';
+import { isValidAvatar } from './avatars';
 import { defaultRoomSettings, type FeatureSettings, type GamePack, type Question, type RoomSettings } from './types';
 
 export type GamePhase =
@@ -31,6 +32,7 @@ export interface PlayerState {
   connected: boolean;
   isBot?: boolean;
   botSkill?: number;
+  avatar?: string;
 }
 
 export interface WrittenAnswer {
@@ -805,6 +807,14 @@ export function applyCommand(state: GameState, command: GameCommand): GameState 
         ? { ...state.blitz, startedAt: now + state.pausedTiming.blitzRemaining - 15_000 }
         : state.blitz,
       pausedTiming: null,
+    });
+  }
+  if (command.type === 'setAvatar') {
+    if (!isValidAvatar(command.avatar)) return state;
+    const player = state.players.find((item) => item.id === command.actorId);
+    if (!player || player.isBot || player.avatar === command.avatar) return state;
+    return changed(state, command.actionId, {
+      players: state.players.map((item) => item.id === player.id ? { ...item, avatar: command.avatar } : item),
     });
   }
   if (command.type === 'adjustScore') {

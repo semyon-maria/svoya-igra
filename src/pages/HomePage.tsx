@@ -14,6 +14,8 @@ import type { RoomSession } from '../client/roomClient';
 import { usePackLibrary } from '../client/usePackLibrary';
 import { uploadPackToRoom } from '../lib/roomPack';
 import { apiUrl } from '../lib/api';
+import { AvatarPicker } from '../components/AvatarPicker';
+import { getSavedAvatar, saveAvatarPref } from '../../shared/avatars';
 
 type Mode = 'create' | 'join';
 
@@ -32,6 +34,7 @@ export function HomePage() {
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [avatar, setAvatar] = useState(getSavedAvatar);
   const [selectedPackId, setSelectedPackId] = useState<string | null>(null);
   const { customPack, loading: packLoading, importing: packImporting, importError, importPack } = usePackLibrary();
   const selectedPack = selectedPackId === demoPack.id || !customPack ? demoPack : customPack;
@@ -56,7 +59,7 @@ export function HomePage() {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(mode === 'create'
           ? { name: name.trim(), pack: demoPack, features: defaultFeatures, settings: defaultRoomSettings }
-          : { name: name.trim() }),
+          : { name: name.trim(), avatar }),
       });
       data = await response.json().catch(() => ({})) as RoomSession & { error?: string };
       if (!response.ok) throw new Error(data.error ?? 'Не удалось открыть комнату');
@@ -66,6 +69,7 @@ export function HomePage() {
       return;
     }
 
+    saveAvatarPref(avatar);
     saveSession(data);
     try {
       if (packToUpload) await uploadPackToRoom(packToUpload, data);
@@ -155,6 +159,7 @@ export function HomePage() {
             <form onSubmit={submit}>
               <label htmlFor="player-name">Ваше имя</label>
               <input id="player-name" autoComplete="nickname" maxLength={24} placeholder="Как вас называют?" value={name} onChange={(event) => setName(event.target.value)} autoFocus />
+              {mode === 'join' && <div className="avatar-field-block"><span className="avatar-field-label">Аватарка для друзей</span><AvatarPicker value={avatar} onChange={setAvatar} compact /></div>}
               {mode === 'join' && <>
                 <label htmlFor="room-code">Код комнаты</label>
                 <input id="room-code" className="code-input" autoCapitalize="characters" autoComplete="off" maxLength={6} placeholder="НАПРИМЕР, A7K2P9" value={code} onChange={(event) => setCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />
