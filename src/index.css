@@ -1637,3 +1637,20 @@ body:has(.themes-intro-shell) .interface-theme-toggle:hover {
 .answering-who svg, .answering-who img { border-radius: 14px; flex-shrink: 0; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
 .answering-who h2 { margin: 4px 0 0; }
 .answering-who > div > span:not(.live-dot) { color: var(--accent); font-size: 12px; line-height: 16px; letter-spacing: 1px; }
+
+/* Понятный вывод многострочных ошибок пакета вместо сырого JSON от Zod */
+.pack-import-error { white-space: pre-line; overflow-wrap: anywhere; max-height: 240px; overflow-y: auto; }
+.editor-status { max-height: 120px; height: auto; padding-top: 8px; padding-bottom: 8px; overflow-y: auto; }
+.editor-status span:first-child { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.editor-actions > * { min-width: 0; }
+
+.pack-issues-panel { scroll-margin-top: 96px; margin-bottom: 20px; padding: 14px 16px; border: 2px solid var(--accent); border-radius: 12px; background: var(--accent-soft, rgba(245, 181, 68, .14)); color: var(--ink, #171717); font-size: 13px; line-height: 18px; }
+@media (max-width: 720px) {
+  .editor-actions { flex-wrap: wrap; }
+  .editor-actions .tool-button, .editor-actions .primary-button { flex: 1 1 calc(50% - 8px); min-width: 0; }
+  .pack-issues-panel { scroll-margin-top: 184px; }
+}
+.pack-issues-panel > b { display: block; margin-bottom: 8px; font-size: 13px; }
+.pack-issues-panel ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow-y: auto; }
+.pack-issues-panel button { width: 100%; padding: 8px 10px; border: 1px solid rgba(0, 0, 0, .16); border-radius: 8px; background: var(--paper-strong, #fff); color: inherit; font: inherit; text-align: left; white-space: normal; overflow-wrap: anywhere; cursor: pointer; transition: border-color .15s ease, transform .15s ease; }
+.pack-issues-panel button:hover { border-color: var(--accent); transform: translateX(2px); }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ClipboardEvent as ReactClipboardEvent
 import { ArrowLeft, Check, Download, FileUp, Play, Plus, Save, ShieldCheck, Trash2, UsersRound } from '../icons';
 import { Link, useNavigate } from 'react-router';
 import type { GamePack, Question, Theme } from '../../shared/types';
-import { describePackError, validatePack } from '../../shared/pack';
+import { collectPackIssues, describePackError, validatePack, type PackIssueItem } from '../../shared/pack';
 import { Brand } from '../components/Brand';
 import { MediaPicker } from '../components/MediaPicker';
 import { createMediaFromFile } from '../lib/mediaFile';
@@ -34,6 +34,7 @@ export function PackEditorPage() {
   const [saving, setSaving] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [pasteMediaError, setPasteMediaError] = useState('');
+  const [packIssues, setPackIssues] = useState<PackIssueItem[]>([]);
   const navigate = useNavigate();
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const packRef = useRef(pack);
@@ -44,6 +45,14 @@ export function PackEditorPage() {
   const theme = round.themes[Math.min(themeIndex, round.themes.length - 1)]!;
   const question = theme.questions[Math.min(questionIndex, theme.questions.length - 1)]!;
   const totalQuestions = pack.rounds.flatMap((item) => item.themes).flatMap((item) => item.questions).length;
+  const questionAt = (item: PackIssueItem) => pack.rounds[item.roundIndex ?? -1]?.themes[item.themeIndex ?? -1]?.questions[item.questionIndex ?? -1];
+  // Пункты с пустым текстом скрываем сами, как только автор его заполнил.
+  const visiblePackIssues = packIssues.filter((item) => {
+    if (item.field !== 'questionText' && item.field !== 'answerText') return true;
+    const target = questionAt(item);
+    if (!target) return false;
+    return !(item.field === 'questionText' ? target.questionText : target.answerText)?.trim();
+  });
 
   useEffect(() => {
     void loadEditorDraft()
@@ -167,18 +176,50 @@ export function PackEditorPage() {
   };
   const reportPackIssue = (reason: unknown) => {
     const issue = describePackError(pack, reason);
+    const items = collectPackIssues(pack, reason);
+    setPackIssues(items);
     if (issue.roundIndex !== undefined) select(issue.roundIndex, issue.themeIndex ?? 0, issue.questionIndex ?? 0);
-    setNotice(issue.message);
-    document.querySelector('.editor-status')?.scrollIntoView({ block: 'nearest' });
+    setNotice(items.length > 1
+      ? `Пакет пока нельзя запустить — ошибок: ${items.length}. Список с переходами — вверху карточки`
+      : issue.message);
+    window.setTimeout(() => {
+      document.querySelector(items.length > 1 ? '.pack-issues-panel' : '.editor-status')?.scrollIntoView?.({ block: items.length > 1 ? 'start' : 'nearest' });
+    }, 40);
+  };
+  const goToIssue = (item: PackIssueItem) => {
+    const r = item.roundIndex ?? 0;
+    const t = item.themeIndex ?? 0;
+    const q = item.questionIndex ?? 0;
+    select(r, t, q);
+    window.setTimeout(() => {
+      const label = item.field === 'questionText' ? 'Текст вопроса' : item.field === 'answerText' ? 'Текст ответа' : '';
+      const field = label
+        ? document.querySelector<HTMLElement>(`textarea[aria-label="${label}"]`)
+        : document.querySelector<HTMLElement>('.question-form input, .question-form select');
+      field?.focus();
+      field?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    }, 50);
   };
   const importFile = async (file?: File) => {
     if (!file) return;
     setImporting(true);
     try {
-      const imported = await importPackFile(new Uint8Array(await file.arrayBuffer()));
+      const imported = await importPackFile(new Uint8Array(await file.arrayBuffer()), { allowIncomplete: true });
       dirtyRef.current = true;
-      setPack(imported); select(0, 0, 0); setNotice(`Импортировано: ${imported.title}`);
-    } catch (reason) { setNotice(reason instanceof Error ? reason.message : 'Не удалось импортировать пакет'); }
+      setPack(imported); select(0, 0, 0);
+      let issues: PackIssueItem[] = [];
+      try { validatePack(imported); } catch (reason) { issues = collectPackIssues(imported, reason); }
+      setPackIssues(issues);
+      setNotice(issues.length
+        ? `Пакет «${imported.title}» открыт — ошибок: ${issues.length}. Список вверху редактора`
+        : `Импортировано: ${imported.title}`);
+      if (issues.length) window.setTimeout(() => {
+        document.querySelector('.pack-issues-panel')?.scrollIntoView?.({ block: 'start' });
+      }, 40);
+    } catch (reason) {
+      setPackIssues(collectPackIssues(pack, reason));
+      setNotice(describePackError(pack, reason).message);
+    }
     finally { setImporting(false); }
   };
   const exportPack = async () => {
@@ -199,7 +240,7 @@ export function PackEditorPage() {
       anchor.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       setNotice(`Сохранён полный пакет: ${filename}`);
-    } catch (reason) { setNotice(reason instanceof Error ? reason.message : 'Не удалось сохранить пакет'); }
+    } catch (reason) { reportPackIssue(reason); }
     finally { setExporting(false); }
   };
   const play = async () => {
@@ -254,6 +295,14 @@ export function PackEditorPage() {
     <div className="editor-workspace">
       <aside className="editor-sidebar"><PackTree pack={pack} roundIndex={roundIndex} themeIndex={themeIndex} questionIndex={questionIndex} onSelect={select} onSwapQuestions={swapQuestions} onAddRound={addRound} onAddTheme={addTheme} onAddQuestion={addQuestion} onDeleteRound={deleteRound} onDeleteTheme={deleteTheme} /></aside>
       <main className="editor-main">
+        {visiblePackIssues.length > 0 && <div className="pack-issues-panel" role="alert">
+          <b>Что нужно поправить ({visiblePackIssues.length}) — нажмите на пункт, чтобы перейти к вопросу:</b>
+          <ul>
+            {visiblePackIssues.map((item, index) => <li key={`${item.roundIndex}-${item.themeIndex}-${item.questionIndex}-${item.field}-${index}`}>
+              <button type="button" onClick={() => goToIssue(item)}>{item.message}</button>
+            </li>)}
+          </ul>
+        </div>}
         <section className="selected-section-fields">
           <label>Название раунда<input aria-label="Название раунда" maxLength={200} value={round.title} onChange={(event) => updatePack((draft) => { draft.rounds[roundIndex]!.title = event.target.value; })} /></label>
           <label>Тип раунда<select aria-label="Тип раунда" value={round.kind} onChange={(event) => {
@@ -288,7 +337,7 @@ export function PackEditorPage() {
           </div>
           <p className="answer-help question-timer-help">Необязательно. Впишите от 1 до 3600 секунд — это время заменит общее время на сигнал и стандартный таймер ответа только для этого вопроса. Оставьте пустым, чтобы использовать настройки комнаты.</p>
           <div className="question-paste-area" onPaste={pasteQuestionImage}>
-            <label className="editor-field"><span>Текст вопроса</span><textarea rows={5} maxLength={20000} value={question.questionText} onChange={(event) => updateQuestion({ questionText: event.target.value })} placeholder="Что нужно спросить у игроков?" /></label>
+            <label className="editor-field"><span>Текст вопроса</span><textarea aria-label="Текст вопроса" rows={5} maxLength={20000} value={question.questionText} onChange={(event) => updateQuestion({ questionText: event.target.value })} placeholder="Что нужно спросить у игроков?" /></label>
             <MediaPicker label="Медиа вопроса" value={question.questionMedia} onChange={(questionMedia) => { setPasteMediaError(''); updateQuestion({ questionMedia }); }} />
             <p className="answer-help question-paste-hint"><strong>Быстро с фото:</strong> скопируйте картинку или сделайте скриншот и нажмите <kbd>Ctrl</kbd>+<kbd>V</kbd> в поле текста вопроса. Файл скачивать не нужно.</p>
             {pasteMediaError && <p className="form-error media-error" role="alert">{pasteMediaError}</p>}
@@ -311,7 +360,7 @@ export function PackEditorPage() {
               </select>
             </label>
           </div> : <>
-            <label className="editor-field"><span>Текст ответа</span><textarea rows={2} maxLength={20000} value={question.answerText} onChange={(event) => updateQuestion({ answerText: event.target.value })} /></label>
+            <label className="editor-field"><span>Текст ответа</span><textarea aria-label="Текст ответа" rows={2} maxLength={20000} value={question.answerText} onChange={(event) => updateQuestion({ answerText: event.target.value })} /></label>
             <label className="editor-field"><span>Допустимые варианты <small>через запятую, до 30 вариантов</small></span><input maxLength={15000} value={question.acceptedAnswers.join(', ')} onChange={(event) => updateQuestion({ acceptedAnswers: event.target.value.split(',').map((value) => value.trim().slice(0, 500)).filter(Boolean).slice(0, 30) })} /></label>
           </>}
           <p className="answer-help">Медиа ответа игроки увидят только после раскрытия правильного ответа.</p>

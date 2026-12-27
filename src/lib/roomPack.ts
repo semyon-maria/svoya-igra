@@ -1,5 +1,5 @@
 import type { GamePack, MediaRef } from '../../shared/types';
-import { validatePack } from '../../shared/pack';
+import { describePackError, validatePack } from '../../shared/pack';
 import type { RoomSession } from '../client/roomClient';
 import { apiUrl } from './api';
 
@@ -18,7 +18,11 @@ async function readJson(response: Response): Promise<{ id?: string; src?: string
 
 export async function uploadPackToRoom(pack: GamePack, session: RoomSession): Promise<void> {
   // Проверяем пакет целиком до загрузки медиа, чтобы не оставлять лишние файлы на сервере.
-  validatePack(pack);
+  try {
+    validatePack(pack);
+  } catch (reason) {
+    throw new Error(describePackError(pack, reason).message);
+  }
   const prepared = structuredClone(pack);
   for (const media of mediaItems(prepared)) {
     if (!media.src.startsWith('blob:')) continue;

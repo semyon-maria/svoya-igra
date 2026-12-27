@@ -96,17 +96,38 @@ export interface PackIssue {
   questionIndex?: number;
 }
 
-/**
- * Превращает ошибку валидации (zod или текстовую) в понятное указание:
- * где именно в паке проблема и что нужно заполнить. Индексы позволяют
- * редактору самому перейти к проблемному вопросу.
- */
-export function describePackError(pack: GamePack, reason: unknown): PackIssue {
-  if (!(reason instanceof z.ZodError)) {
-    return { message: reason instanceof Error ? reason.message : 'Пакет заполнен с ошибками' };
+export interface PackIssueItem extends PackIssue {
+  field?: string;
+  roundLabel?: string;
+  themeLabel?: string;
+  price?: number;
+}
+
+interface RawIssue {
+  path?: Array<string | number>;
+  code?: string;
+  message?: string;
+}
+
+// Достаём список ошибок даже из Error, внутрь которого уже упаковали JSON от Zod (.message).
+function extractIssues(reason: unknown): RawIssue[] | null {
+  if (reason instanceof z.ZodError) return reason.issues as RawIssue[];
+  if (reason && typeof reason === 'object' && Array.isArray((reason as { issues?: unknown }).issues)) {
+    return (reason as { issues: RawIssue[] }).issues;
   }
-  const issue = reason.issues[0];
-  const path = issue?.path ?? [];
+  const message = reason instanceof Error ? reason.message : typeof reason === 'string' ? reason : '';
+  const trimmed = message.trim();
+  if (trimmed.startsWith('[') && trimmed.includes('"path"')) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      if (Array.isArray(parsed) && parsed.some((item) => item && typeof item === 'object' && 'path' in item)) return parsed as RawIssue[];
+    } catch { /* Обычный текст ошибки — не JSON. */ }
+  }
+  return null;
+}
+
+function formatIssue(pack: GamePack | null | undefined, issue: RawIssue): PackIssueItem {
+  const path = issue.path ?? [];
   const at = (key: string) => {
     const index = path.indexOf(key);
     return index >= 0 && typeof path[index + 1] === 'number' ? path[index + 1] as number : undefined;
@@ -145,9 +166,66 @@ export function describePackError(pack: GamePack, reason: unknown): PackIssue {
       : field === 'title'
         ? 'укажите название'
         : pathText.includes('tags') || field === 'acceptedAnswers'
-          ? labels.tags && pathText.includes('tags') ? `проверьте ${labels.tags}` : `проверьте ${labels[field]}`
+          ? pathText.includes('tags') ? `проверьте ${labels.tags}` : `проверьте ${labels[field]}`
           : labels[field]
             ? `проверьте: ${labels[field]}`
             : 'проверьте значение';
-  return { message: `${place ? `${place}: ` : ''}${action}`, roundIndex, themeIndex, questionIndex };
+  return {
+    message: `${place ? `${place}: ` : ''}${action}`,
+    ...(roundIndex !== undefined ? { roundIndex } : {}),
+    ...(themeIndex !== undefined ? { themeIndex } : {}),
+    ...(questionIndex !== undefined ? { questionIndex } : {}),
+    ...(field ? { field } : {}),
+    ...(round ? { roundLabel: round.title } : {}),
+    ...(theme ? { themeLabel: theme.title } : {}),
+    ...(question ? { price: question.price } : {}),
+  };
+}
+
+export function collectPackIssues(pack: GamePack | null | undefined, reason: unknown): PackIssueItem[] {
+  const raw = extractIssues(reason);
+  if (!raw) return [];
+  const seen = new Set<string>();
+  const items: PackIssueItem[] = [];
+  for (const issue of raw) {
+    const item = formatIssue(pack, issue);
+    const key = `${item.roundIndex ?? '-'}:${item.themeIndex ?? '-'}:${item.questionIndex ?? '-'}:${item.field ?? item.message}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    items.push(item);
+  }
+  return items;
+}
+
+export function describePackError(pack: GamePack, reason: unknown): PackIssue {
+  const items = collectPackIssues(pack, reason);
+  if (!items.length) {
+    if (reason instanceof Error) return { message: reason.message };
+    return { message: typeof reason === 'string' && reason.trim() ? reason : 'Пакет заполнен с ошибками' };
+  }
+  const first = items[0]!;
+  const base: PackIssue = { message: first.message };
+  if (first.roundIndex !== undefined) base.roundIndex = first.roundIndex;
+  if (first.themeIndex !== undefined) base.themeIndex = first.themeIndex;
+  if (first.questionIndex !== undefined) base.questionIndex = first.questionIndex;
+  if (items.length === 1) return base;
+
+  const shown = items.slice(0, 8).map((item, index) => `${index + 1}. ${item.message}`);
+  const rest = items.length > shown.length ? `\n…и ещё ${items.length - shown.length}.` : '';
+  return {
+    ...base,
+    message: `Пакет пока нельзя запустить. Ошибок: ${items.length}:\n${shown.join('\n')}${rest}\nОткройте пакет в редакторе и заполните отмеченные поля.`,
+  };
+}
+
+/**
+ * Проверяет, что ошибка касается ТОЛЬКО пустых текстов вопросов/ответов:
+ * такой JSON можно открыть в редакторе для доработки, но не запускать в игру.
+ */
+export function isOnlyEmptyTextIssues(reason: unknown): boolean {
+  const raw = extractIssues(reason);
+  return Boolean(raw && raw.length > 0 && raw.every((issue) => {
+    const last = issue.path?.[issue.path.length - 1];
+    return issue.code === 'too_small' && (last === 'questionText' || last === 'answerText');
+  }));
 }

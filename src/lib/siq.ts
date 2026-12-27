@@ -1,6 +1,6 @@
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
-import { describePackError, validatePack } from '../../shared/pack';
+import { describePackError, isOnlyEmptyTextIssues, validatePack } from '../../shared/pack';
 import type { GamePack, MediaKind, MediaRef, QuestionKind } from '../../shared/types';
 
 type XmlNode = Record<string, unknown> | string | number;
@@ -45,7 +45,7 @@ function mediaAtom(media: MediaRef | undefined): string {
 }
 
 export async function createSiqPackage(pack: GamePack): Promise<Uint8Array> {
-  validatePack(pack);
+  validateWithMessage(pack);
   const manifest = structuredClone(pack);
   const sourceMedia = allMedia(pack);
   const manifestMedia = allMedia(manifest);
@@ -80,7 +80,33 @@ function validateWithMessage(candidate: unknown): GamePack {
   }
 }
 
-async function restoreMedia(pack: GamePack, files?: Record<string, Uint8Array>): Promise<GamePack> {
+// Если ошибки только в пустых текстах вопросов/ответов, проверяем структуру на копии с заглушками,
+// а автору возвращаем оригинал — чтобы он увидел пустые поля в редакторе и заполнил их.
+function validateAllowingBlankText(candidate: unknown): GamePack {
+  try {
+    return validatePack(candidate);
+  } catch (reason) {
+    if (!isOnlyEmptyTextIssues(reason) || !candidate || typeof candidate !== 'object') throw reason;
+    const patched = structuredClone(candidate) as GamePack;
+    for (const round of patched.rounds ?? []) {
+      for (const theme of round.themes ?? []) {
+        for (const question of theme.questions ?? []) {
+          if (!question.questionText?.trim()) question.questionText = 'Вопрос';
+          if (!question.answerText?.trim()) {
+            const fallback = question.kind === 'choice' && Array.isArray(question.options)
+              ? question.options.find((item) => item.trim())
+              : undefined;
+            question.answerText = fallback ?? 'Ответ';
+          }
+        }
+      }
+    }
+    validatePack(patched);
+    return candidate as GamePack;
+  }
+}
+
+async function restoreMedia(pack: GamePack, files?: Record<string, Uint8Array>, allowIncomplete = false): Promise<GamePack> {
   for (const media of allMedia(pack)) {
     const filename = media.src.replace(/^\\|^\//, '').replaceAll('\\', '/');
     const key = files ? Object.keys(files).find((path) => path === filename || path.endsWith(`/${filename}`)) : undefined;
@@ -98,17 +124,24 @@ async function restoreMedia(pack: GamePack, files?: Record<string, Uint8Array>):
       throw new Error(`Медиафайл «${media.title ?? filename}» лежит отдельно от JSON — скачайте в редакторе архив .siq и импортируйте его целиком`);
     }
   }
-  return validateWithMessage(pack);
+  return allowIncomplete ? validateAllowingBlankText(pack) : validateWithMessage(pack);
 }
 
-async function restoreSerializedPack(source: string, files?: Record<string, Uint8Array>): Promise<GamePack> {
+async function restoreSerializedPack(source: string, files?: Record<string, Uint8Array>, allowIncomplete = false): Promise<GamePack> {
   let value: unknown;
   try {
     value = JSON.parse(source);
   } catch {
     throw new Error('Не удалось прочитать сохранённые данные пакета');
   }
-  return restoreMedia(validateWithMessage(value), files);
+  let pack: GamePack;
+  try {
+    pack = allowIncomplete ? validateAllowingBlankText(value) : validateWithMessage(value);
+  } catch (reason) {
+    if (reason instanceof Error && reason.message && !reason.message.trim().startsWith('[')) throw reason;
+    throw new Error(describePackError(value as GamePack, reason).message);
+  }
+  return restoreMedia(pack, files, allowIncomplete);
 }
 
 function list<T>(value: T | T[] | undefined | null): T[] {
@@ -163,7 +196,7 @@ function answerText(right: unknown): string {
   return answers.map(text).filter(Boolean).join(' / ') || 'Ответ не указан';
 }
 
-export async function importSiq(data: Uint8Array): Promise<GamePack> {
+export async function importSiq(data: Uint8Array, allowIncomplete = false): Promise<GamePack> {
   let files: Record<string, Uint8Array>;
   try {
     files = unzipSync(data);
@@ -171,7 +204,7 @@ export async function importSiq(data: Uint8Array): Promise<GamePack> {
     throw new Error('Не удалось распаковать SIQ-архив');
   }
   const manifestKey = Object.keys(files).find((name) => name.toLowerCase().endsWith(manifestName));
-  if (manifestKey) return restoreSerializedPack(new TextDecoder().decode(files[manifestKey]), files);
+  if (manifestKey) return restoreSerializedPack(new TextDecoder().decode(files[manifestKey]), files, allowIncomplete);
   const contentKey = Object.keys(files).find((name) => name.toLowerCase().endsWith('content.xml'));
   if (!contentKey) throw new Error('В SIQ не найден content.xml');
   const xml = new TextDecoder().decode(files[contentKey]);
@@ -231,8 +264,9 @@ export async function importSiq(data: Uint8Array): Promise<GamePack> {
 }
 
 
-export async function importPackFile(data: Uint8Array): Promise<GamePack> {
+export async function importPackFile(data: Uint8Array, opts?: { allowIncomplete?: boolean }): Promise<GamePack> {
+  const allowIncomplete = Boolean(opts?.allowIncomplete);
   const source = new TextDecoder().decode(data).trimStart();
-  if (source.startsWith('{')) return restoreSerializedPack(source);
-  return importSiq(data);
+  if (source.startsWith('{')) return restoreSerializedPack(source, undefined, allowIncomplete);
+  return importSiq(data, allowIncomplete);
 }
