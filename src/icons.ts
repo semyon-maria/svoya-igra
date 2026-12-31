@@ -54,6 +54,8 @@ export {
   WifiHigh as Wifi,
   WifiSlash as WifiOff,
   X,
+  CornersOut,
+  CornersIn,
   CaretRight as ChevronRight,
 } from '@phosphor-icons/react';
 export type { Icon } from '@phosphor-icons/react';

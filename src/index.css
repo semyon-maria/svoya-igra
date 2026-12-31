@@ -398,9 +398,27 @@ em { font-style: normal; }
 .question-topline > span { display: flex; align-items: center; gap: 8px; }
 .question-topline b { color: var(--accent); font-size: 20px; line-height: 28px; }
 .question-text { max-width: 840px; margin: 32px auto; white-space: pre-line; font-size: 36px; line-height: 40px; font-weight: 500; letter-spacing: -1px; }
-.game-media { max-width: 680px; margin: 24px auto; }
-.game-media figcaption { display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 12px; color: #c7c7c7; font-size: 12px; line-height: 16px; }
-.game-media img, .game-media video { display: block; max-width: 100%; max-height: 320px; margin: 0 auto; border: 1px solid var(--ink-line); border-radius: 8px; background: #000000; }
+.question-stage:has(.media-image) { max-width: 1480px; }
+.game-media { max-width: 1360px; margin: 20px auto; }
+.media-image { max-width: 100%; width: 100%; }
+.game-media figcaption { display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 10px; color: #c7c7c7; font-size: 12px; line-height: 16px; }
+.game-media img, .game-media video { display: block; max-width: 100%; max-height: min(64vh, 820px); width: auto; height: auto; margin: 0 auto; border: 1px solid var(--ink-line); border-radius: 8px; background: #000000; object-fit: contain; }
+.game-media.media-video video { width: 100%; }
+.media-image-frame { position: relative; width: fit-content; max-width: 100%; margin: 0 auto; }
+.media-image-frame img { cursor: zoom-in; }
+.media-expand-button { position: absolute; right: 12px; bottom: 12px; display: inline-flex; align-items: center; gap: 8px; min-height: 42px; padding: 8px 14px; border: 1px solid rgba(255,255,255,.28); border-radius: 10px; background: rgba(16,16,18,.78); color: #f5f2ea; font-size: 13px; font-weight: 600; cursor: pointer; backdrop-filter: blur(6px); transition: background-color 160ms, transform 160ms; }
+.media-expand-button:hover { background: rgba(216,93,63,.92); transform: translateY(-1px); }
+.media-expand-button svg { width: 18px; height: 18px; }
+.media-lightbox { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px 24px 12px; background: rgba(8,8,10,.97); }
+.media-lightbox:fullscreen { width: 100vw; height: 100vh; background: #050506; }
+.media-lightbox-top { position: absolute; top: 16px; left: 24px; right: 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; color: #d8d4cb; font-size: 14px; }
+.media-lightbox-top > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.media-lightbox-top button { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; min-height: 44px; padding: 8px 16px; border: 1px solid #484943; border-radius: 10px; background: #282925; color: #eee9df; font-size: 14px; font-weight: 600; cursor: pointer; }
+.media-lightbox-top button:hover { border-color: #ee8b70; background: #33312b; }
+.media-lightbox-top button svg { width: 18px; height: 18px; }
+.media-lightbox img { display: block; max-width: 96vw; max-height: 84vh; width: auto; height: auto; object-fit: contain; border: 0; background: transparent; }
+.media-lightbox:fullscreen img { max-width: 98vw; max-height: 86vh; }
+.media-lightbox-hint { margin: 10px 0 0; color: #9d9b94; font-size: 12px; }
 .game-media audio { width: min(480px, 100%); }
 .media-audio { padding: 24px; border: 1px solid var(--ink-line); border-radius: 12px; background: var(--ink-raised); }
 .duel-banner { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px; border: 1px solid var(--accent); border-radius: 8px; color: var(--paper); font-size: 14px; line-height: 20px; }
@@ -1454,7 +1472,7 @@ body:has(.lobby-shell) { background: #151615; }
   .game-shell .question-stage { min-height: 320px; padding: 20px 28px; margin-top: 8px; }
   .game-shell .question-text { margin: 18px auto; font-size: 28px; line-height: 34px; }
   .game-shell .game-media { margin: 12px auto; }
-  .game-shell .game-media img, .game-shell .game-media video { max-height: 230px; }
+  .game-shell .game-media img, .game-shell .game-media video { max-height: min(58vh, 720px); }
   .game-shell .prank-dock { margin: -4px 0 10px; padding: 8px 12px; gap: 12px; }
   .game-shell .prank-copy small { display: none; }
   .game-shell .answer-options-wrap { margin: 14px auto; }
