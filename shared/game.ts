@@ -7,6 +7,7 @@ import { addJackpotPenalty, applyStreak, resolveDuel, scoreBlitzAnswer } from '.
 import { normalizeAnswer } from './text';
 import { isValidAvatar } from './avatars';
 import { defaultRoomSettings, type FeatureSettings, type GamePack, type Question, type RoomSettings } from './types';
+import { DEFAULT_PRANK_COST, PRANK_COOLDOWN_MS, type PrankSound } from './pranks';
 
 export type GamePhase =
   | 'lobby'
@@ -56,7 +57,7 @@ export interface DuelState {
 
 export interface SoundPrankState {
   id: string;
-  sound: 'fart' | 'duck';
+  sound: PrankSound;
   initiatedBy: string;
   createdAt: number;
   contributions: Record<string, number>;
@@ -110,6 +111,7 @@ export interface GameState {
   finalAnswers: Record<string, WrittenAnswer>;
   oralFinalVerdicts: Record<string, boolean>;
   lastSoundPrank: SoundPrankState | null;
+  prankCooldowns?: Partial<Record<PrankSound, number>>;
   pausedTiming: {
     readingRemaining: number | null;
     buzzRemaining: number | null;
@@ -217,6 +219,7 @@ export function createGame(
     finalAnswers: {},
     oralFinalVerdicts: {},
     lastSoundPrank: null,
+    prankCooldowns: {},
     pausedTiming: null,
     lastVerdict: null,
     log: [],
@@ -298,6 +301,7 @@ export function normalizeGameState(state: GameState): GameState {
     appeals: state.appeals ?? [],
     oralFinalVerdicts: state.oralFinalVerdicts ?? {},
     lastSoundPrank: state.lastSoundPrank ?? null,
+    prankCooldowns: state.prankCooldowns ?? (state.lastSoundPrank ? { [state.lastSoundPrank.sound]: state.lastSoundPrank.createdAt } : {}),
     pausedTiming: state.pausedTiming ?? null,
   };
 }
@@ -612,15 +616,25 @@ export function applyCommand(state: GameState, command: GameCommand): GameState 
   if (command.type === 'soundPrank') {
     if (state.players.length === 0 || ['lobby', 'paused', 'results'].includes(state.phase) || (command.actorId !== state.hostId && !state.players.some((player) => player.id === command.actorId))) return state;
     const now = Date.now();
-    if (state.lastSoundPrank && now - state.lastSoundPrank.createdAt < 8_000) return state;
-    const baseShare = Math.floor(50 / state.players.length);
-    const remainder = 50 - baseShare * state.players.length;
+    const cooldowns = state.prankCooldowns ?? (state.lastSoundPrank ? { [state.lastSoundPrank.sound]: state.lastSoundPrank.createdAt } : {});
+    if (cooldowns[command.sound] && now - cooldowns[command.sound]! < PRANK_COOLDOWN_MS) return state;
+    const cost = state.settings.prankCost ?? DEFAULT_PRANK_COST;
+    const baseShare = Math.floor(cost / state.players.length);
+    const remainder = cost - baseShare * state.players.length;
     const contributions = Object.fromEntries(state.players.map((player, index) => [player.id, baseShare + (index < remainder ? 1 : 0)]));
     const players = state.players.map((player) => ({ ...player, score: player.score - contributions[player.id]! }));
     return changed(state, command.actionId, {
       players,
       lastSoundPrank: { id: command.actionId, sound: command.sound, initiatedBy: command.actorId, createdAt: now, contributions },
-      log: [...state.log, `${command.actorId}: звуковой розыгрыш, всего −50`],
+      prankCooldowns: { ...cooldowns, [command.sound]: now },
+      log: [...state.log, `${command.actorId}: звуковой розыгрыш, всего −${cost}`],
+    });
+  }
+  if (command.type === 'setPrankCost') {
+    if (!isHost || !Number.isInteger(command.cost) || command.cost < 0 || command.cost > 100_000) return state;
+    if ((state.settings.prankCost ?? DEFAULT_PRANK_COST) === command.cost) return state;
+    return changed(state, command.actionId, {
+      settings: { ...state.settings, prankCost: command.cost },
     });
   }
   if (command.type === 'start') {

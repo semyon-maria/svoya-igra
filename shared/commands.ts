@@ -26,4 +26,5 @@ export type GameCommand =
   | (CommandBase & { type: 'submitWritten'; value: string; receivedAt: number })
   | (CommandBase & { type: 'resolveBuzz' })
   | (CommandBase & { type: 'appeal'; choice: 'for' | 'against' })
-  | (CommandBase & { type: 'soundPrank'; sound: 'fart' | 'duck' });
+  | (CommandBase & { type: 'soundPrank'; sound: import('./pranks').PrankSound })
+  | (CommandBase & { type: 'setPrankCost'; cost: number });

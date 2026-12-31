@@ -15,6 +15,7 @@ import { describePackError, validatePack } from '../shared/pack';
 import { BOT_AVATAR_POOL, isValidAvatar } from '../shared/avatars';
 import { parseClientCommand, parseFeatures, parseJoin, parseRoomSettings, type ClientCommand, type ServerEvent } from '../shared/protocol';
 import { defaultRoomSettings, type FeatureSettings, type GamePack, type MediaKind, type Question, type RoomSettings } from '../shared/types';
+import { isPrankSound } from '../shared/pranks';
 
 const PRESENCE_LEASE_MS = 16_000;
 const MAX_ROOM_BYTES = 6 * 1024 * 1024;
@@ -836,7 +837,8 @@ export class GameRoom extends DurableObject {
       case 'resolveBuzz': return { ...base, type: 'resolveBuzz' };
       case 'buzz': return { ...base, type: 'buzz', receivedAt: Date.now() };
       case 'appeal': return payload.choice === 'for' || payload.choice === 'against' ? { ...base, type: 'appeal', choice: payload.choice } : null;
-      case 'soundPrank': return payload.sound === 'fart' || payload.sound === 'duck' ? { ...base, type: 'soundPrank', sound: payload.sound } : null;
+      case 'soundPrank': return isPrankSound(payload.sound) ? { ...base, type: 'soundPrank', sound: payload.sound } : null;
+      case 'setPrankCost': return typeof payload.cost === 'number' && Number.isInteger(payload.cost) && payload.cost >= 0 && payload.cost <= 100_000 ? { ...base, type: 'setPrankCost', cost: payload.cost } : null;
       case 'verdict': return typeof payload.correct === 'boolean' ? { ...base, type: 'verdict', correct: payload.correct } : null;
       case 'submitAnswer': return typeof payload.value === 'string' ? { ...base, type: 'submitAnswer', value: payload.value } : null;
       case 'finalVerdict': return typeof payload.playerId === 'string' && typeof payload.correct === 'boolean'

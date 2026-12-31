@@ -198,7 +198,7 @@ describe('Аудит ядра игры: регрессия исправленн�
   it('не допускает NaN при розыгрыше звука в комнате без игроков', () => {
     const state = startedLobby();
     state.players = [];
-    const next = applyCommand(state, { type: 'soundPrank', actorId: 'host', actionId: 'sp0', sound: 'duck' });
+    const next = applyCommand(state, { type: 'soundPrank', actorId: 'host', actionId: 'sp0', sound: 'spongeSad' });
     expect(next).toBe(state);
     expect(next.players).toEqual([]);
   });

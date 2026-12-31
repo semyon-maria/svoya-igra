@@ -82,6 +82,7 @@ export interface RoomSettings {
   allPlayersFinal: boolean;
   showHostAnswers: boolean;
   appeals: boolean;
+  prankCost: number;
 }
 
 export const defaultRoomSettings: RoomSettings = {
@@ -103,6 +104,7 @@ export const defaultRoomSettings: RoomSettings = {
   allPlayersFinal: true,
   showHostAnswers: true,
   appeals: true,
+  prankCost: 50,
 };
 
 export const defaultFeatures: FeatureSettings = {

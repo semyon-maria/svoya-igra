@@ -212,8 +212,8 @@ describe('Звуковой розыгрыш и справка', () => {
   it('запускает выбранный звук и открывает клавиатурную справку', () => {
     const send = vi.fn();
     renderGame(started(), 'friend', send);
-    fireEvent.click(screen.getByRole('button', { name: 'Прокрякать уткой для всех за 50 очков' }));
-    expect(send).toHaveBeenCalledWith('soundPrank', { sound: 'duck' });
+    fireEvent.click(screen.getByRole('button', { name: 'Включить «Vine Boom» для всех за 50 очков' }));
+    expect(send).toHaveBeenCalledWith('soundPrank', { sound: 'vineBoom' });
     fireEvent.click(screen.getByRole('button', { name: 'Управление и правила' }));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(screen.getByText('Звуковой розыгрыш')).toBeInTheDocument();

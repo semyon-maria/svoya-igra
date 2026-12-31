@@ -46,6 +46,7 @@ export function RoomSettingsPanel({ settings, onChange }: Props) {
         <Toggle label="Штраф за кота" hint="Снимать повышенную стоимость" checked={settings.catPenalty} onChange={(value) => set('catPenalty', value)} />
         <Toggle label="Штраф за аукцион" hint="Снимать ставку за ошибку" checked={settings.auctionPenalty} onChange={(value) => set('auctionPenalty', value)} />
         <Choice label="Стоимость кота" value={settings.catMultiplier} options={[[1, '× 1'], [2, '× 2'], [3, '× 3'], [4, '× 4'], [5, '× 5']]} onChange={(value) => set('catMultiplier', Number(value))} />
+        <Choice label="Цена звука в зале смеха" value={settings.prankCost ?? 50} options={[[0, 'Бесплатно'], [25, '25 очков'], [50, '50 очков'], [100, '100 очков'], [200, '200 очков'], [500, '500 очков']]} onChange={(value) => set('prankCost', Number(value))} />
       </div>
     </details>
     <details>

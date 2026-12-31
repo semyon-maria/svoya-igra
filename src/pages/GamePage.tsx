@@ -227,7 +227,7 @@ export function GamePage({ state, playerId, code, status, clockOffset = 0, buzzS
   return <div className="game-shell">
     <header className="topbar game-topbar"><Brand compact /><div className="game-round-label"><span>{state.pack.title}</span><b>{phase === 'blitz' ? 'Блиц-раунд' : state.pack.rounds[state.currentRoundIndex]?.title}</b></div><div className="topbar-actions"><button className="room-code-button" onClick={copyRoomCode} aria-label="Скопировать код комнаты"><span>{code}</span><Copy />{copied && <small>Скопировано</small>}</button>{isHost && <span className="host-role-chip"><Crown /> Ведущий</span>}{state.features.jackpot && <span className="jackpot-chip"><Vault /> {state.jackpot}</span>}<ConnectionBadge status={status} /><button className="icon-control" onClick={() => setShowThemes(true)} aria-label="Показать все темы пакета" title="Показать все темы пакета"><BookOpen /></button><button className="icon-control" onClick={() => setShowHelp(true)} aria-label="Управление и правила"><Question /></button>{isHost && <button className="icon-control" onClick={() => send('pause')} aria-label="Пауза"><Pause /></button>}</div></header>
     <Scoreboard state={state} playerId={playerId} onAdjust={(id, delta) => send('adjustScore', { playerId: id, delta })} />
-    {phase !== 'paused' && <SoundPrankPanel state={state} clockOffset={clockOffset} onPlay={(sound) => send('soundPrank', { sound })} />}
+    {phase !== 'paused' && <SoundPrankPanel state={state} clockOffset={clockOffset} canSetCost={state.hostId === playerId} onSetCost={(cost) => send('setPrankCost', { cost })} onPlay={(sound) => send('soundPrank', { sound })} />}
     <main className="game-main">
       {phase === 'board' && <GameBoard state={state} playerId={playerId} onSelect={(questionId) => send('select', { questionId })} />}
 
@@ -331,7 +331,7 @@ export function GamePage({ state, playerId, code, status, clockOffset = 0, buzzS
               <div><kbd>Enter</kbd><span><b>Вернуться к табло</b><small>После показа ответа</small></span></div>
             </>}
           </div>
-          <div className="help-prank-note"><Sparkles /><p><b>Звуковой розыгрыш</b>Пердёж или кряканье слышат все. Общая цена — 50 очков, она делится между всеми игроками. Между розыгрышами — пауза 8 секунд.</p></div>
+          <div className="help-prank-note"><Sparkles /><p><b>Звуковой розыгрыш</b>Мемные звуки слышат все. Общая цена задаётся ведущим (по умолчанию 50 очков) и делится между всеми игроками. Перезарядка каждой кнопки — 300 секунд.</p></div>
           <button className="primary-button" onClick={() => setShowHelp(false)}>Понятно, к игре <ArrowRight /></button>
         </section>
       </div>

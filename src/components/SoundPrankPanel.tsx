@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import type { GameState } from '../../shared/game';
-import { Bird, SpeakerHigh, SpeakerSimpleSlash, Wind } from '../icons';
-import { playPrankSound, primeGameAudio, type PrankSound } from '../lib/gameAudio';
+import { PRANK_COOLDOWN_MS, PRANK_SOUNDS, type PrankSound } from '../../shared/pranks';
+import { SpeakerHigh, SpeakerSimpleSlash } from '../icons';
+import { playPrankSound, primeGameAudio } from '../lib/gameAudio';
 
 interface SoundPrankPanelProps {
   state: GameState;
   onPlay: (sound: PrankSound) => void;
+  onSetCost?: (cost: number) => void;
+  canSetCost?: boolean;
   clockOffset?: number;
 }
 
@@ -13,14 +16,23 @@ function storedMutePreference(): boolean {
   try { return localStorage.getItem('svoya-igra-muted') === 'true'; } catch { return false; }
 }
 
-export function SoundPrankPanel({ state, onPlay, clockOffset = 0 }: SoundPrankPanelProps) {
+function formatCooldown(ms: number): string {
+  const seconds = Math.ceil(ms / 1000);
+  const mins = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  return mins > 0 ? `${mins}:${String(rest).padStart(2, '0')}` : `${rest} с`;
+}
+
+export function SoundPrankPanel({ state, onPlay, onSetCost, canSetCost = false, clockOffset = 0 }: SoundPrankPanelProps) {
   const [muted, setMuted] = useState(storedMutePreference);
   const [pendingPrank, setPendingPrank] = useState(false);
+  const [costDraft, setCostDraft] = useState<string | null>(null);
   const [, setTick] = useState(0);
   const lastPrank = state.lastSoundPrank;
   const prankId = lastPrank?.id;
   const prankSound = lastPrank?.sound;
   const prankCreatedAt = lastPrank?.createdAt ?? 0;
+  const cost = state.settings.prankCost ?? 50;
 
   const clockOffsetRef = useRef(clockOffset);
   const mutedRef = useRef(muted);
@@ -35,18 +47,22 @@ export function SoundPrankPanel({ state, onPlay, clockOffset = 0 }: SoundPrankPa
   const pendingSound = useRef<{ sound: PrankSound; expiresAt: number } | null>(null);
   const pendingPrankTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const cooldown = prankCreatedAt ? Math.max(0, 8000 - (Date.now() + clockOffset - prankCreatedAt)) : 0;
-  const coolingDown = cooldown > 0;
+  const cooldowns = state.prankCooldowns ?? (lastPrank ? { [lastPrank.sound]: lastPrank.createdAt } : {});
+  const remainingFor = (sound: PrankSound) => {
+    const startedAt = cooldowns[sound];
+    return startedAt ? Math.max(0, PRANK_COOLDOWN_MS - (Date.now() + clockOffset - startedAt)) : 0;
+  };
+  const anyCoolingDown = PRANK_SOUNDS.some((item) => remainingFor(item.id) > 0);
 
   useEffect(() => {
     try { localStorage.setItem('svoya-igra-muted', String(muted)); } catch { /* Storage may be unavailable. */ }
   }, [muted]);
 
   useEffect(() => {
-    if (!coolingDown) return;
-    const timer = window.setInterval(() => setTick((value) => value + 1), 200);
+    if (!anyCoolingDown) return;
+    const timer = window.setInterval(() => setTick((value) => value + 1), 500);
     return () => window.clearInterval(timer);
-  }, [coolingDown, prankId]);
+  }, [anyCoolingDown, prankId, JSON.stringify(cooldowns)]);
 
   const tryPlayPending = async () => {
     const pending = pendingSound.current;
@@ -68,7 +84,6 @@ export function SoundPrankPanel({ state, onPlay, clockOffset = 0 }: SoundPrankPa
     tryPlayRef.current = tryPlayPending;
   });
 
-  // Слушатели разблокировки аудио вешаются один раз — размьюз и повторные рендеры не переигрывают звук.
   useEffect(() => {
     const unlock = () => {
       void primeGameAudio();
@@ -94,9 +109,8 @@ export function SoundPrankPanel({ state, onPlay, clockOffset = 0 }: SoundPrankPa
     if (pendingPrankTimer.current) clearTimeout(pendingPrankTimer.current);
   }, []);
 
-  const initiator = state.players.find((player) => player.id === lastPrank?.initiatedBy)?.name;
   const activate = (sound: PrankSound) => {
-    if (coolingDown || pendingPrank) return;
+    if (remainingFor(sound) > 0 || pendingPrank) return;
     void primeGameAudio();
     setPendingPrank(true);
     if (pendingPrankTimer.current) clearTimeout(pendingPrankTimer.current);
@@ -105,13 +119,50 @@ export function SoundPrankPanel({ state, onPlay, clockOffset = 0 }: SoundPrankPa
   };
 
   return <section className="prank-dock" aria-label="Звуковые розыгрыши">
-    <div className="prank-copy"><span>ЗАЛ СМЕХА</span><b>50 очков на всех</b><small>Списание поровну между игроками</small></div>
+    <div className="prank-copy">
+      <span>ЗАЛ СМЕХА</span>
+      <b>{cost} очк. на всех</b>
+      <small>Перезарядка каждой кнопки — 300 с</small>
+    </div>
     <div className="prank-actions">
-      <button className="prank-button fart" disabled={coolingDown || pendingPrank} onClick={() => activate('fart')} aria-label="Издать смешной пердёж для всех за 50 очков"><Wind /><span>Пустить звук</span></button>
-      <button className="prank-button duck" disabled={coolingDown || pendingPrank} onClick={() => activate('duck')} aria-label="Прокрякать уткой для всех за 50 очков"><Bird /><span>Крякнуть</span></button>
+      {PRANK_SOUNDS.map((item) => {
+        const remaining = remainingFor(item.id);
+        return <button
+          key={item.id}
+          type="button"
+          className="prank-button meme-sound"
+          style={{ ['--prank-color' as string]: item.color }}
+          disabled={remaining > 0 || pendingPrank}
+          onClick={() => activate(item.id)}
+          aria-label={`Включить «${item.label}» для всех за ${cost} очков`}
+          title={`Перезарядка: 300 с. Списание поровну между игроками.`}
+        >
+          <SpeakerHigh />
+          <span>{item.label}</span>
+          {remaining > 0 && <small className="prank-button-timer">{formatCooldown(remaining)}</small>}
+        </button>;
+      })}
       <button className="sound-mute" onClick={() => setMuted((value) => !value)} aria-label={muted ? 'Включить звуки' : 'Выключить звуки'} title={muted ? 'Включить звуки' : 'Выключить звуки'}>{muted ? <SpeakerSimpleSlash /> : <SpeakerHigh />}</button>
     </div>
-    {coolingDown && <span className="prank-cooldown">Перерыв {Math.ceil(cooldown / 1000)} с</span>}
-    <div className="sr-only" aria-live="polite">{lastPrank && cooldown > 5000 ? `${initiator ?? 'Игрок'} запустил звуковой розыгрыш. Всего списано 50 очков.` : ''}</div>
+    {canSetCost && onSetCost && <form className="prank-cost-editor" onSubmit={(event) => {
+      event.preventDefault();
+      const next = Math.max(0, Math.min(100_000, Math.round(Number(costDraft ?? cost) || 0)));
+      onSetCost(next);
+      setCostDraft(null);
+    }}>
+      <label htmlFor="prank-cost-input">Цена:</label>
+      <input
+        id="prank-cost-input"
+        type="number"
+        min={0}
+        max={100000}
+        step={1}
+        value={costDraft ?? String(cost)}
+        onChange={(event) => setCostDraft(event.target.value)}
+        aria-label="Стоимость звукового розыгрыша"
+      />
+      <button type="submit" disabled={costDraft === null || Number(costDraft) === cost}>ОК</button>
+    </form>}
+    <div className="sr-only" aria-live="polite">{lastPrank ? `Запущен звуковой розыгрыш. Всего списано ${cost} очков.` : ''}</div>
   </section>;
 }

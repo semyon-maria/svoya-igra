@@ -86,21 +86,36 @@ describe('звуковые розыгрыши и пауза', () => {
   it('списывает ровно 50 очков между всеми игроками и не теряет остаток', () => {
     let state = createGame(demoPack, ['p1', 'p2', 'p3'], defaultFeatures, 1, 'host');
     state = applyCommand(state, { type: 'start', actorId: 'host', actionId: 'prank-start' });
-    state = applyCommand(state, { type: 'soundPrank', actorId: 'p2', actionId: 'prank-1', sound: 'duck' });
+    state = applyCommand(state, { type: 'soundPrank', actorId: 'p2', actionId: 'prank-1', sound: 'spongeSad' });
     expect(state.players.map((player) => player.score)).toEqual([-17, -17, -16]);
     expect(Object.values(state.lastSoundPrank!.contributions).reduce((sum, value) => sum + value, 0)).toBe(50);
-    expect(state.lastSoundPrank).toMatchObject({ sound: 'duck', initiatedBy: 'p2' });
+    expect(state.lastSoundPrank).toMatchObject({ sound: 'spongeSad', initiatedBy: 'p2' });
   });
 
-  it('не списывает повтор при дубле и соблюдает антиспам', () => {
+  it('не списывает повтор при дубле и держит перезарядку 300 с на каждую кнопку отдельно', () => {
     let state = createGame(demoPack, ['p1', 'p2'], defaultFeatures, 1, 'host');
     state = applyCommand(state, { type: 'start', actorId: 'host', actionId: 'prank-start' });
-    const first = applyCommand(state, { type: 'soundPrank', actorId: 'host', actionId: 'prank-1', sound: 'fart' });
-    expect(applyCommand(first, { type: 'soundPrank', actorId: 'host', actionId: 'prank-1', sound: 'fart' })).toBe(first);
-    expect(applyCommand(first, { type: 'soundPrank', actorId: 'p1', actionId: 'prank-2', sound: 'duck' })).toBe(first);
-    vi.setSystemTime(18001);
-    const second = applyCommand(first, { type: 'soundPrank', actorId: 'p1', actionId: 'prank-2', sound: 'duck' });
-    expect(second.players.map((player) => player.score)).toEqual([-50, -50]);
+    const first = applyCommand(state, { type: 'soundPrank', actorId: 'host', actionId: 'prank-1', sound: 'vineBoom' });
+    expect(applyCommand(first, { type: 'soundPrank', actorId: 'host', actionId: 'prank-1', sound: 'vineBoom' })).toBe(first);
+    expect(applyCommand(first, { type: 'soundPrank', actorId: 'p1', actionId: 'prank-2', sound: 'vineBoom' })).toBe(first);
+    const other = applyCommand(first, { type: 'soundPrank', actorId: 'p1', actionId: 'prank-other', sound: 'fahhh' });
+    expect(other.players.map((player) => player.score)).toEqual([-50, -50]);
+    vi.setSystemTime(309999);
+    const stillCooling = applyCommand(other, { type: 'soundPrank', actorId: 'p1', actionId: 'prank-2', sound: 'vineBoom' });
+    expect(stillCooling).toBe(other);
+    vi.setSystemTime(310001);
+    const second = applyCommand(stillCooling, { type: 'soundPrank', actorId: 'p1', actionId: 'prank-2', sound: 'vineBoom' });
+    expect(second.players.map((player) => player.score)).toEqual([-75, -75]);
+  });
+
+  it('позволяет ведущему настраивать стоимость розыгрыша', () => {
+    let state = createGame(demoPack, ['p1', 'p2', 'p3'], defaultFeatures, 1, 'host');
+    state = applyCommand(state, { type: 'start', actorId: 'host', actionId: 'prank-start' });
+    expect(applyCommand(state, { type: 'setPrankCost', actorId: 'p1', actionId: 'cost-bad', cost: 200 })).toBe(state);
+    state = applyCommand(state, { type: 'setPrankCost', actorId: 'host', actionId: 'cost-ok', cost: 200 });
+    state = applyCommand(state, { type: 'soundPrank', actorId: 'p1', actionId: 'prank-custom', sound: 'laughing' });
+    expect(Object.values(state.lastSoundPrank!.contributions).reduce((sum, value) => sum + value, 0)).toBe(200);
+    expect(state.players.reduce((sum, player) => sum + player.score, 0)).toBe(-200);
   });
 
   it('сохраняет остаток времени сигнала после продолжения', () => {
