@@ -1,11 +1,12 @@
 import { useState, type FormEvent } from 'react';
-import { ArrowRight, ArrowUpRight, Check, FileUp, Gamepad2, Image, Music2, Robot, Sparkles, Video, Zap } from '../icons';
+import { ArrowRight, ArrowUpRight, BookOpen, Check, Gamepad2, Image, Music2, Robot, Sparkles, Video, Zap } from '../icons';
 import { Link, useNavigate } from 'react-router';
 import { demoPack } from '../../shared/demoPack';
 import { trialPack } from '../../shared/trialPack';
 import { defaultFeatures, defaultRoomSettings, type GamePack } from '../../shared/types';
 import { describePackError, validatePack } from '../../shared/pack';
 import { Brand } from '../components/Brand';
+import { InterfaceThemeToggle } from '../components/InterfaceThemeToggle';
 import { Reveal } from '../components/Reveal';
 import { TaglineReveal } from '../components/TaglineReveal';
 import { PackChoice } from '../components/PackChoice';
@@ -118,7 +119,10 @@ export function HomePage() {
           <a href="#how-to-play">Как начать</a>
           <Link to="/editor">Редактор <ArrowUpRight /></Link>
         </nav>
-        <span className="free-badge"><span /> БЕСПЛАТНО ДЛЯ ДРУЗЕЙ</span>
+        <div className="home-topbar-end">
+          <InterfaceThemeToggle compact />
+          <span className="free-badge"><span /> БЕСПЛАТНО</span>
+        </div>
       </header>
 
       <main id="main-content">
@@ -168,19 +172,38 @@ export function HomePage() {
               <button className="primary-button button-md" disabled={busy} type="submit">{busy ? 'Открываем комнату…' : mode === 'create' ? 'Создать комнату' : 'Войти в игру'} <ArrowRight /></button>
             </form>
             {mode === 'create' && <button className="secondary-button trial-button" type="button" disabled={busy} onClick={startTrial}><Robot /><span>{busy ? 'Готовим пробную игру…' : 'Пробная игра с ботами'}<small>8 вопросов · все механики · 3 соперника</small></span></button>}
-            <Link className="editor-link title-4" to="/editor"><FileUp /> Свои вопросы? Открыть редактор <ArrowUpRight /></Link>
+            <Link className="editor-link title-4" to="/editor"><BookOpen /> Свои вопросы? Открыть редактор <ArrowUpRight /></Link>
             <small className="privacy-note caption-5">Никаких аккаунтов. Имя нужно только для табло.</small>
           </section>
         </section>
 
-        <Reveal className="possibilities">
+        <Reveal id="possibilities" className="possibilities">
           <div className="section-heading">
             <span className="section-number caption-3">01 — ВСЁ ДЛЯ ИГРЫ</span>
             <h2 className="heading-2">Знакомые правила.<br />Новые поводы поспорить.</h2>
             <p className="body-3">Классическое табло остаётся на месте. Скорость, медиа и дополнительные механики делают вечер интереснее.</p>
           </div>
           <div className="possibility-grid">
-            <article className="feature-primary"><span className="feature-number caption-3">01</span><Zap /><h3 className="heading-5">Кто первый,<br />тот и отвечает</h3><p className="body-3">Сервер фиксирует первый сигнал, а кнопка реагирует сразу. Не нужно переживать, что интерфейс выбрал победителя за вас.</p></article>
+            <article className="feature-primary">
+              <div className="feature-primary-top">
+                <div className="feature-buzz-visual" aria-hidden="true">
+                  <span className="fbv-ring fbv-ring-1" />
+                  <span className="fbv-ring fbv-ring-2" />
+                  <span className="fbv-core"><Zap /></span>
+                </div>
+                <span className="feature-number caption-3">01</span>
+              </div>
+              <div className="feature-race-preview" aria-hidden="true">
+                <div className="frp-row is-winner"><b>Анна</b><span className="frp-bar"><i style={{ width: '96%' }} /></span><small>0.14 с ✓</small></div>
+                <div className="frp-row"><b>Макс</b><span className="frp-bar"><i style={{ width: '74%' }} /></span><small>0.19 с</small></div>
+                <div className="frp-row"><b>Дима</b><span className="frp-bar"><i style={{ width: '58%' }} /></span><small>0.24 с</small></div>
+              </div>
+              <div className="feature-primary-copy">
+                <h3 className="heading-5">Кто первый,<br />тот и отвечает</h3>
+                <p className="body-3">Сервер фиксирует первый сигнал, а кнопка реагирует сразу. Не нужно переживать, что интерфейс выбрал победителя за вас.</p>
+                <div className="feature-latency-pill"><i className="live-dot" /> Синхронизация по времени сервера</div>
+              </div>
+            </article>
             <article><span className="feature-number caption-3">02</span><Sparkles /><h3 className="heading-6">Правила на ваш вкус</h3><p className="body-6">Серии, дуэли, блиц, тайные миссии и общий джекпот. Каждую механику можно отключить.</p></article>
             <article><span className="feature-number caption-3">03</span><div className="media-icons"><Image /><Music2 /><Video /></div><h3 className="heading-6">Вопросы можно услышать</h3><p className="body-6">Добавляйте изображения, музыку и видео в вопросы и правильные ответы.</p></article>
           </div>
@@ -190,7 +213,7 @@ export function HomePage() {
           <TaglineReveal lines={['Один открывает вопрос', 'Остальные доказывают, кто был первым']} />
         </section>
 
-        <Reveal className="how-to-play">
+        <Reveal id="how-to-play" className="how-to-play">
           <div className="section-number caption-3">02 — ТРИ ШАГА ДО ПЕРВОГО ВОПРОСА</div>
           <h2 className="heading-3">Собраться проще,<br />чем выбрать победителя</h2>
           <ol className="steps-list">

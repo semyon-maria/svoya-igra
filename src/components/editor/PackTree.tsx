@@ -17,6 +17,15 @@ interface PackTreeProps {
   onDeleteTheme: (index: number) => void;
 }
 
+function plural(n: number, one: string, few: string, many: string): string {
+  const m100 = n % 100;
+  const m10 = n % 10;
+  if (m100 >= 11 && m100 <= 19) return many;
+  if (m10 === 1) return one;
+  if (m10 >= 2 && m10 <= 4) return few;
+  return many;
+}
+
 function samePos(a: QuestionPos, b: QuestionPos): boolean {
   return a.roundIndex === b.roundIndex && a.themeIndex === b.themeIndex && a.questionIndex === b.questionIndex;
 }
@@ -74,7 +83,7 @@ export function PackTree(props: PackTreeProps) {
     <div className="pack-tree-scroll">
       {pack.rounds.map((round, ri) => <section className={`tree-round ${ri === roundIndex ? 'is-selected' : ''}`} key={round.id}>
         <div className="tree-round-heading">
-          <button className="tree-node-main" onClick={() => onSelect(ri, 0, 0)}><ChevronRight /><span><b>{round.title}</b><small>{round.kind === 'final' ? 'Финал' : `Раунд ${ri + 1}`} · {round.themes.length} тем</small></span></button>
+          <button className="tree-node-main" onClick={() => onSelect(ri, 0, 0)}><ChevronRight /><span><b>{round.title}</b><small>{round.kind === 'final' ? 'Финал' : `Раунд ${ri + 1}`} · {round.themes.length} {plural(round.themes.length, 'тема', 'темы', 'тем')}</small></span></button>
           <button className="tree-icon" disabled={pack.rounds.length <= 1} onClick={() => props.onDeleteRound(ri)} aria-label={`Удалить раунд: ${round.title}`} title="Удалить раунд"><Trash2 /></button>
         </div>
         <div className="tree-children">

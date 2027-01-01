@@ -5,6 +5,7 @@ import { ROUND_INTRO_DURATION_MS, type GameState } from '../../shared/game';
 import type { ConnectionStatus } from '../client/roomClient';
 import { Brand } from './Brand';
 import { ConnectionBadge } from './ConnectionBadge';
+import { InterfaceThemeToggle } from './InterfaceThemeToggle';
 import { PhaseTimer } from './PhaseTimer';
 
 function pluralQuestions(count: number): string {
@@ -74,7 +75,7 @@ export function ThemesIntroScreen({ state, isHost, status, clockOffset, onContin
     <header className="themes-intro-top">
       <Brand compact />
       <div className="themes-intro-pack-label"><span>ПАКЕТ ВОПРОСОВ</span><b>{state.pack.title}</b></div>
-      <ConnectionBadge status={status} />
+      <div className="topbar-actions"><InterfaceThemeToggle compact /><ConnectionBadge status={status} /></div>
     </header>
 
     <main className="themes-intro-main">

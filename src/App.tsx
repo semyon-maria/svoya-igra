@@ -1,16 +1,24 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { LoaderCircle } from './icons';
-import { Navigate, Route, Routes } from 'react-router';
-import { InterfaceThemeToggle } from './components/InterfaceThemeToggle';
+import { Navigate, Route, Routes, useLocation } from 'react-router';
+import { InterfaceThemeProvider } from './components/InterfaceThemeToggle';
+import { HomePage } from './pages/HomePage';
 
-const HomePage = lazy(() => import('./pages/HomePage').then((module) => ({ default: module.HomePage })));
 const PackEditorPage = lazy(() => import('./pages/PackEditorPage').then((module) => ({ default: module.PackEditorPage })));
 const RoomPage = lazy(() => import('./pages/RoomPage').then((module) => ({ default: module.RoomPage })));
 
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, [pathname]);
+  return null;
+}
+
 export default function App() {
   return (
-    <>
-      <InterfaceThemeToggle />
+    <InterfaceThemeProvider>
+      <ScrollToTop />
       <Suspense fallback={<div className="page-loading"><LoaderCircle className="spin" /><p>Загружаем интерфейс…</p></div>}>
         <Routes>
           <Route path="/" element={<HomePage />} />
@@ -19,6 +27,6 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>
-    </>
+    </InterfaceThemeProvider>
   );
 }

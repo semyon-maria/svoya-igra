@@ -35,7 +35,7 @@ export function PackChoice({ selectedId, customPack, loading = false, importing 
 
   return <div className="pack-picker">
     <div className="pack-picker-heading"><span>ПАКЕТ ВОПРОСОВ</span><small>{loading ? 'Ищем сохранённый пакет…' : 'Выберите, что будете играть'}</small></div>
-    <div className="pack-choice-grid" role="radiogroup" aria-label="Пакет вопросов">
+    <div className={`pack-choice-grid ${packs.length === 1 ? 'is-single' : ''}`} role="radiogroup" aria-label="Пакет вопросов">
       {packs.map((pack) => <label className={`pack-choice-option ${selectedId === pack.id ? 'is-selected' : ''}`} key={pack.id}>
         <input
           type="radio"

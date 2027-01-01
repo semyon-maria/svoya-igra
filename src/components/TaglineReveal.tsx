@@ -21,7 +21,7 @@ export function TaglineReveal({ lines }: TaglineRevealProps) {
       if (!entry?.isIntersecting) return;
       setVisible(true);
       observer.disconnect();
-    }, { threshold: 0.35 });
+    }, { threshold: 0.05, rootMargin: '0px 0px 60px 0px' });
     observer.observe(element);
     return () => observer.disconnect();
   }, [visible]);

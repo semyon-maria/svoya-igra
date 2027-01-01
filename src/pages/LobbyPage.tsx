@@ -4,6 +4,7 @@ import type { GameState } from '../../shared/game';
 import type { FeatureSettings, GamePack, RoomSettings } from '../../shared/types';
 import { Brand } from '../components/Brand';
 import { ConnectionBadge } from '../components/ConnectionBadge';
+import { InterfaceThemeToggle } from '../components/InterfaceThemeToggle';
 import type { ConnectionStatus } from '../client/roomClient';
 import { FeatureToggle } from '../components/FeatureToggle';
 import { PlayerCard } from '../components/PlayerCard';
@@ -107,6 +108,7 @@ export function LobbyPage({ state, playerId, code, status = 'online', onFeatures
       <header className="topbar lobby-topbar">
         <Brand />
         <div className="topbar-actions">
+          <InterfaceThemeToggle compact />
           <ConnectionBadge status={status} />
           {isHost
             ? <button type="button" className="pack-label pack-label-button" aria-label="Сменить пакет" onClick={() => setPackDialogOpen(true)}><span>ПАКЕТ ВОПРОСОВ · ИЗМЕНИТЬ</span><b>{state.pack.title}</b></button>

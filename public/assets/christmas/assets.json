@@ -2,11 +2,10 @@
   "assets": [
     {
       "files": ["pine-garland.webp", "pine-footer.webp"],
-      "title": "Christmas borders",
-      "source": "https://publicdomainvectors.org/en/free-clipart/Christmas-borders/66232.html",
-      "license": "Public Domain",
-      "licenseUrl": "https://publicdomainvectors.org/en/public-domain/",
-      "changes": "The top and bottom pine borders were cropped from the source SVG and optimized as transparent WebP images. All silver snowflake ornaments were removed and the surrounding pine texture was restored. No snowflakes or watermarks remain in either branch image."
+      "title": "Nordic frosted spruce garland and footer border",
+      "source": "Custom generated artwork for Svoya Igra",
+      "license": "Project asset",
+      "changes": "Cropped to panoramic header/footer bands, converted black backdrop to smooth alpha transparency, and optimized as transparent WebP."
     },
     {
       "files": ["snow-crystal.svg"],
@@ -14,7 +13,7 @@
       "source": "https://www.svgrepo.com/svg/481918/snow-crystal-1/",
       "license": "Public Domain",
       "licenseUrl": "https://www.svgrepo.com/page/licensing/#PD",
-      "changes": "The ready-made crystal was recolored muted winter blue and is animated with CSS as part of the snowfall."
+      "changes": "The ready-made crystal is animated with CSS as part of the snowfall."
     },
     {
       "files": ["snow-crystal-fine.svg"],
@@ -22,7 +21,7 @@
       "source": "https://publicdomainvectors.org/en/free-clipart/Snowflake-art-vector/2962.html",
       "license": "Public Domain",
       "licenseUrl": "https://publicdomainvectors.org/en/public-domain/",
-      "changes": "The original ready-made ice crystal is preserved and animated with CSS as part of the snowfall. No watermark is present."
+      "changes": "The original ready-made ice crystal is preserved and animated with CSS as part of the snowfall."
     }
   ]
 }

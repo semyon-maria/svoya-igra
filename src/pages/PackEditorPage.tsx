@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router';
 import type { GamePack, Question, Theme } from '../../shared/types';
 import { collectPackIssues, describePackError, validatePack, type PackIssueItem } from '../../shared/pack';
 import { Brand } from '../components/Brand';
+import { InterfaceThemeToggle } from '../components/InterfaceThemeToggle';
 import { MediaPicker } from '../components/MediaPicker';
 import { createMediaFromFile } from '../lib/mediaFile';
 import { PackTree } from '../components/editor/PackTree';
@@ -12,6 +13,15 @@ import { emptyMetadata } from '../lib/packMetadata';
 import { createSiqPackage, importPackFile } from '../lib/siq';
 import { loadEditorDraft, saveEditorDraft, saveLocalPack } from '../lib/localPack';
 import { swapQuestionsWithSlotPrices, type QuestionPos } from '../lib/packEdit';
+
+function pluralQuestions(count: number): string {
+  const m100 = count % 100;
+  const m10 = count % 10;
+  if (m100 >= 11 && m100 <= 19) return 'вопросов';
+  if (m10 === 1) return 'вопрос';
+  if (m10 >= 2 && m10 <= 4) return 'вопроса';
+  return 'вопросов';
+}
 
 function makeQuestion(price = 100): Question {
   return { id: crypto.randomUUID(), kind: 'normal', price, questionText: 'Новый вопрос', answerText: 'Ответ', acceptedAnswers: [], played: false };
@@ -286,6 +296,7 @@ export function PackEditorPage() {
 
   return <div className="editor-shell">
     <header className="topbar editor-topbar"><Brand /><div className="editor-title"><span>РЕДАКТОР ПАКЕТОВ</span><b>{pack.title}</b></div><div className="editor-actions">
+      <InterfaceThemeToggle compact />
       <button className="tool-button" disabled={saving || !loaded} onClick={() => void saveNow()} aria-label="Сохранить пакет на этом устройстве"><Save /> {saving ? 'Сохраняем…' : 'Сохранить'}</button>
       <label className="tool-button"><FileUp /> {importing ? 'Импорт…' : 'Импорт'}<input type="file" aria-label="Импорт пака" accept=".siq,.json" onChange={(event) => { const file = event.target.files?.[0]; event.currentTarget.value = ''; void importFile(file); }} /></label>
       <button className="tool-button" disabled={exporting} onClick={() => void exportPack()}><Download /> {exporting ? 'Упаковываем…' : 'Скачать .siq'}</button><button className="primary-button" onClick={() => void play()}><Play /> Играть</button>
@@ -368,6 +379,6 @@ export function PackEditorPage() {
         </section>
       </main>
     </div>
-    <footer className="editor-status" role="status" aria-live="polite"><span><Save /> {notice}</span><span>{totalQuestions} вопросов</span></footer>
+    <footer className="editor-status" role="status" aria-live="polite"><span><Save /> {notice}</span><span>{totalQuestions} {pluralQuestions(totalQuestions)}</span></footer>
   </div>;
 }

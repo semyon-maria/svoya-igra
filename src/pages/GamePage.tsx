@@ -6,6 +6,7 @@ import type { Question as PackQuestion } from '../../shared/types';
 import type { BuzzState, ConnectionStatus } from '../client/roomClient';
 import { Brand } from '../components/Brand';
 import { ConnectionBadge } from '../components/ConnectionBadge';
+import { InterfaceThemeToggle } from '../components/InterfaceThemeToggle';
 import { GameBoard } from '../components/GameBoard';
 import { MediaContent } from '../components/MediaContent';
 import { PhaseTimer } from '../components/PhaseTimer';
@@ -188,7 +189,7 @@ export function GamePage({ state, playerId, code, status, clockOffset = 0, buzzS
 
   if (phase === 'results') {
     const winners = [...state.players].sort((a, b) => b.score - a.score);
-    return <div className="app-shell results-shell"><header className="topbar"><Brand /><span className="room-chip">КОМНАТА {code}</span></header><main className="results-main"><div className="eyebrow"><Sparkles /> ИГРА ЗАВЕРШЕНА</div><Trophy className="results-trophy" /><h1>{winners[0]?.name}<br /><em>забирает победу!</em></h1><p>Спасибо за игру. Главный приз — ещё один отличный вечер вместе.</p><div className="results-table">{winners.map((player, index) => <div key={player.id}><span>{index + 1}</span><b className="results-player-name"><AvatarView avatar={player.avatar} name={player.name} size={32} />{player.name}</b>{index === 0 && <Crown />}<strong>{player.score.toLocaleString('ru-RU')}</strong></div>)}</div><Link className="primary-button" to="/"><RotateCcw /> Сыграть ещё раз</Link></main></div>;
+    return <div className="app-shell results-shell"><header className="topbar"><Brand /><div className="topbar-actions"><InterfaceThemeToggle compact /><span className="room-chip">КОМНАТА {code}</span></div></header><main className="results-main"><div className="eyebrow"><Sparkles /> ИГРА ЗАВЕРШЕНА</div><Trophy className="results-trophy" /><h1>{winners[0]?.name}<br /><em>забирает победу!</em></h1><p>Спасибо за игру. Главный приз — ещё один отличный вечер вместе.</p><div className="results-table">{winners.map((player, index) => <div key={player.id}><span>{index + 1}</span><b className="results-player-name"><AvatarView avatar={player.avatar} name={player.name} size={32} />{player.name}</b>{index === 0 && <Crown />}<strong>{player.score.toLocaleString('ru-RU')}</strong></div>)}</div><Link className="primary-button" to="/"><RotateCcw /> Сыграть ещё раз</Link></main></div>;
   }
 
   const isWritten = phase === 'blitz' || (phase === 'final' && !state.settings.oralGame);
@@ -225,7 +226,7 @@ export function GamePage({ state, playerId, code, status, clockOffset = 0, buzzS
   };
 
   return <div className="game-shell">
-    <header className="topbar game-topbar"><Brand compact /><div className="game-round-label"><span>{state.pack.title}</span><b>{phase === 'blitz' ? 'Блиц-раунд' : state.pack.rounds[state.currentRoundIndex]?.title}</b></div><div className="topbar-actions"><button className="room-code-button" onClick={copyRoomCode} aria-label="Скопировать код комнаты"><span>{code}</span><Copy />{copied && <small>Скопировано</small>}</button>{isHost && <span className="host-role-chip"><Crown /> Ведущий</span>}{state.features.jackpot && <span className="jackpot-chip"><Vault /> {state.jackpot}</span>}<ConnectionBadge status={status} /><button className="icon-control" onClick={() => setShowThemes(true)} aria-label="Показать все темы пакета" title="Показать все темы пакета"><BookOpen /></button><button className="icon-control" onClick={() => setShowHelp(true)} aria-label="Управление и правила"><Question /></button>{isHost && <button className="icon-control" onClick={() => send('pause')} aria-label="Пауза"><Pause /></button>}</div></header>
+    <header className="topbar game-topbar"><Brand compact /><div className="game-round-label"><span>{state.pack.title}</span><b>{phase === 'blitz' ? 'Блиц-раунд' : state.pack.rounds[state.currentRoundIndex]?.title}</b></div><div className="topbar-actions"><InterfaceThemeToggle compact /><button className="room-code-button" onClick={copyRoomCode} aria-label="Скопировать код комнаты"><span>{code}</span><Copy />{copied && <small>Скопировано</small>}</button>{isHost && <span className="host-role-chip"><Crown /> Ведущий</span>}{state.features.jackpot && <span className="jackpot-chip"><Vault /> {state.jackpot}</span>}<ConnectionBadge status={status} /><button className="icon-control" onClick={() => setShowThemes(true)} aria-label="Показать все темы пакета" title="Показать все темы пакета"><BookOpen /></button><button className="icon-control" onClick={() => setShowHelp(true)} aria-label="Управление и правила"><Question /></button>{isHost && <button className="icon-control" onClick={() => send('pause')} aria-label="Пауза"><Pause /></button>}</div></header>
     <Scoreboard state={state} playerId={playerId} onAdjust={(id, delta) => send('adjustScore', { playerId: id, delta })} />
     {phase !== 'paused' && <SoundPrankPanel state={state} clockOffset={clockOffset} canSetCost={state.hostId === playerId} onSetCost={(cost) => send('setPrankCost', { cost })} onPlay={(sound) => send('soundPrank', { sound })} />}
     <main className="game-main">

@@ -12,27 +12,24 @@ describe('Фирменный знак и оформление интерфейс
     delete document.documentElement.dataset.theme;
   });
 
-  it('использует авторскую снежинку в логотипе', () => {
+  it('использует авторскую снежинку в логотипе и ведёт на главную', () => {
     const { container } = render(<MemoryRouter><Brand /></MemoryRouter>);
+    const link = screen.getByRole('link', { name: /Своя игра — на главную/ });
+    expect(link).toHaveAttribute('href', '/');
     expect(container.querySelector('[data-brand-snowflake]')).toBeInTheDocument();
   });
 
-  it('не накладывает игровую панель на зимнюю гирлянду', () => {
+  it('размещает зимнюю гирлянду позади интерфейса без наложения на текст и панель', () => {
     const css = readFileSync(resolve(process.cwd(), 'src/index.css'), 'utf8');
     const shellRule = css.match(/^\.game-shell\s*\{([^}]+)\}/m);
-    const panelRule = css.match(/\[data-theme='winter'\] \.game-shell > \.game-topbar\s*\{([^}]+)\}/);
-
     const garlandRule = css.match(/^\.winter-garland\s*\{([^}]+)\}/m);
+    const decorRule = css.match(/^\.winter-decorations\s*\{([^}]+)\}/m);
 
     expect(shellRule?.[1]).toContain('display: flow-root');
     expect(garlandRule?.[1]).toContain('max-width: none');
-    expect(panelRule).not.toBeNull();
-    expect(panelRule?.[1]).toContain('margin-top: calc(max(180px, 15vw) + 16px)');
-    expect(panelRule?.[1]).toContain('background: #24292b');
-    expect(panelRule?.[1]).toContain('border-color: #54717c');
-    expect(panelRule?.[1]).toContain('box-shadow: 0 12px 32px rgba(0, 0, 0, .36)');
-    expect(panelRule?.[1]).toContain('backdrop-filter: none');
-    expect(css).toContain("[data-theme='winter'] .game-shell > .game-topbar { margin-top: calc(144px + 16px); }");
+    expect(decorRule?.[1]).toContain('pointer-events: none');
+    expect(decorRule?.[1]).toContain('z-index: 1');
+    expect(css).toContain("[data-theme='winter'] .topbar");
   });
 
   it('включает зимнее оформление и сохраняет выбор на устройстве', () => {
