@@ -93,18 +93,18 @@ function WinterDecorations() {
       ))}
       <img
         className="winter-garland"
-        src={appAssetUrl('/assets/christmas/pine-garland.webp')}
+        src={appAssetUrl('/assets/christmas/pine-garland.webp?v=2')}
         alt=""
-        width="2400"
-        height="360"
+        width="1920"
+        height="517"
         fetchPriority="high"
       />
       <img
         className="winter-footer"
-        src={appAssetUrl('/assets/christmas/pine-footer.webp')}
+        src={appAssetUrl('/assets/christmas/pine-footer.webp?v=2')}
         alt=""
-        width="2400"
-        height="270"
+        width="1920"
+        height="390"
       />
     </div>
   );

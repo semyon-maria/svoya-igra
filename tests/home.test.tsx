@@ -19,7 +19,6 @@ describe('Главная страница', () => {
     expect(screen.getByRole('heading', { name: /Сыграйте в свою викторину/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Создать комнату' })).toBeEnabled();
     expect(container.querySelectorAll('.faq-list details')).toHaveLength(6);
-    expect(screen.getByRole('link', { name: 'Создать комнату' })).toHaveAttribute('href', '#create-game');
   });
 
   it('запускает короткую пробную игру с тремя ботами и всеми механиками', async () => {

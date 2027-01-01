@@ -8,7 +8,6 @@ import { describePackError, validatePack } from '../../shared/pack';
 import { Brand } from '../components/Brand';
 import { InterfaceThemeToggle } from '../components/InterfaceThemeToggle';
 import { Reveal } from '../components/Reveal';
-import { TaglineReveal } from '../components/TaglineReveal';
 import { PackChoice } from '../components/PackChoice';
 import { saveSession } from '../client/session';
 import type { RoomSession } from '../client/roomClient';
@@ -209,10 +208,6 @@ export function HomePage() {
           </div>
         </Reveal>
 
-        <section className="tagline-section" aria-label="Главная идея игры">
-          <TaglineReveal lines={['Один открывает вопрос', 'Остальные доказывают, кто был первым']} />
-        </section>
-
         <Reveal id="how-to-play" className="how-to-play">
           <div className="section-number caption-3">02 — ТРИ ШАГА ДО ПЕРВОГО ВОПРОСА</div>
           <h2 className="heading-3">Собраться проще,<br />чем выбрать победителя</h2>
@@ -228,11 +223,6 @@ export function HomePage() {
           <div className="faq-layout"><h2 className="heading-3">Что обычно<br />спрашивают друзья</h2><div className="faq-list">{faqs.map(([question, answer]) => <details key={question}><summary className="title-3">{question}<span>+</span></summary><p className="body-3">{answer}</p></details>)}</div></div>
         </Reveal>
 
-        <section className="final-cta">
-          <span className="section-number caption-3">ПЕРВЫЙ РАУНД МОЖЕТ НАЧАТЬСЯ СЕЙЧАС</span>
-          <h2 className="heading-2">Табло готово.<br />Осталось позвать своих.</h2>
-          <a className="primary-button button-md" href="#create-game">Создать комнату <ArrowRight /></a>
-        </section>
       </main>
       <footer className="home-footer"><Brand compact /><span>Создано для вечеров, которые хочется повторить.</span><a href="#main-content">Наверх ↑</a></footer>
     </div>

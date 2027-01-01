@@ -40,8 +40,8 @@ describe('Фирменный знак и оформление интерфейс
     expect(window.localStorage.getItem('svoya-interface-theme')).toBe('winter');
     expect(toggle).toHaveAttribute('aria-pressed', 'true');
     expect(document.querySelector('.winter-decorations')).toBeInTheDocument();
-    expect(document.querySelector('.winter-garland')).toHaveAttribute('src', '/assets/christmas/pine-garland.webp');
-    expect(document.querySelector('.winter-footer')).toHaveAttribute('src', '/assets/christmas/pine-footer.webp');
+    expect(document.querySelector('.winter-garland')).toHaveAttribute('src', '/assets/christmas/pine-garland.webp?v=2');
+    expect(document.querySelector('.winter-footer')).toHaveAttribute('src', '/assets/christmas/pine-footer.webp?v=2');
     expect(document.querySelectorAll('.winter-snowflake')).toHaveLength(14);
     expect(document.querySelector('.winter-snowflake img')).toHaveAttribute('src', '/assets/christmas/snow-crystal-fine.svg');
     expect(document.querySelector('.winter-ornament')).not.toBeInTheDocument();
