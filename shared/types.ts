@@ -67,6 +67,7 @@ export interface RoomSettings {
   oralGame: boolean;
   allowPlayerSelection: boolean;
   manualAdvance: boolean;
+  revealSeconds: number;
   playAllFinal: boolean;
   readingSpeed: number;
   buzzSeconds: number;
@@ -88,7 +89,8 @@ export interface RoomSettings {
 export const defaultRoomSettings: RoomSettings = {
   oralGame: true,
   allowPlayerSelection: true,
-  manualAdvance: true,
+  manualAdvance: false,
+  revealSeconds: 10,
   playAllFinal: false,
   readingSpeed: 20,
   buzzSeconds: 10,

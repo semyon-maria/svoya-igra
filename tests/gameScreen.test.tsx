@@ -323,3 +323,24 @@ it('показывает индивидуальный таймер вопрос�
   renderGame(state, 'host');
   expect(screen.getByRole('timer')).toHaveAttribute('aria-label', 'Время на ответ: 12 секунд');
 });
+
+it('показывает каунтдаун возврата к табло после ответа и автоматически отправляет next', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(10_000);
+  const send = vi.fn();
+  let state = started();
+  state = applyCommand(state, { type: 'select', actorId: 'host', actionId: 'reveal-countdown-select', questionId: 'n-1-1-1' });
+  state.readingEndsAt = 10_000;
+  state = applyCommand(state, { type: 'openBuzz', actorId: 'host', actionId: 'reveal-countdown-open' });
+  state = applyCommand(state, { type: 'reveal', actorId: 'host', actionId: 'reveal-countdown-reveal' });
+  expect(state.phase).toBe('answerReveal');
+  expect(state.revealEndsAt).toBe(20_000);
+
+  renderGame(state, 'host', send);
+  expect(screen.getByRole('timer')).toHaveAttribute('aria-label', 'Возврат к табло: 10 секунд');
+  vi.advanceTimersByTime(9_900);
+  expect(send).not.toHaveBeenCalledWith('next');
+  vi.advanceTimersByTime(200);
+  expect(send).toHaveBeenCalledWith('next');
+  vi.useRealTimers();
+});

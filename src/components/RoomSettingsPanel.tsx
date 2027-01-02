@@ -33,7 +33,8 @@ export function RoomSettingsPanel({ settings, onChange }: Props) {
       <div className="classic-settings-body">
         <Toggle label="Устная игра" hint="Отвечайте вслух; текстовый ввод останется только в блице" checked={settings.oralGame} onChange={(value) => set('oralGame', value)} />
         <Toggle label="Игроки выбирают вопросы" hint="Иначе табло управляет только ведущий" checked={settings.allowPlayerSelection} onChange={(value) => set('allowPlayerSelection', value)} />
-        <Toggle label="Ручной переход" hint="Ведущий сам возвращается к табло" checked={settings.manualAdvance} onChange={(value) => set('manualAdvance', value)} />
+        <Toggle label="Ручной переход" hint="Иначе табло откроется автоматически по таймеру" checked={settings.manualAdvance} onChange={(value) => set('manualAdvance', value)} />
+        {!settings.manualAdvance && <Choice label="Возврат к табло" value={settings.revealSeconds ?? 10} options={[[3, '3 секунды'], [5, '5 секунд'], [10, '10 секунд'], [15, '15 секунд'], [20, '20 секунд'], [30, '30 секунд']]} onChange={(value) => set('revealSeconds', Number(value))} />}
         <Toggle label="Все вопросы финала" hint="Проиграть весь финальный раунд" checked={settings.playAllFinal} onChange={(value) => set('playAllFinal', value)} />
         <Toggle label="Все в финале" hint="Разрешить ответы при любом счёте" checked={settings.allPlayersFinal} onChange={(value) => set('allPlayersFinal', value)} />
         <Toggle label="Скорость в блице" hint="Учитывать время письменного ответа" checked={settings.separateBlitzVerdicts} onChange={(value) => set('separateBlitzVerdicts', value)} />

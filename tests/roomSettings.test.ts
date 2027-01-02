@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { applyCommand, buzz, createGame, selectPublicState } from '../shared/game';
+import { advanceByTime, applyCommand, buzz, createGame, nextGameDeadline, selectPublicState } from '../shared/game';
 import { demoPack } from '../shared/demoPack';
 import { defaultFeatures, defaultRoomSettings } from '../shared/types';
 
@@ -114,5 +114,54 @@ describe('Настройки классической игры', () => {
     expect(allowed).toBe(state);
     const accepted = applyCommand(state, { type: 'submitWritten', actorId: 'bob', actionId: 'positive', value: 'Ответ', receivedAt: 10_100 });
     expect(accepted.finalAnswers.bob?.value).toBe('Ответ');
+  });
+
+  it('включает обратный отсчёт 10 секунд по умолчанию после правильного ответа и отсутствия ответа', () => {
+    expect(defaultRoomSettings.manualAdvance).toBe(false);
+    expect(defaultRoomSettings.revealSeconds).toBe(10);
+
+    // Правильный ответ
+    let state = normalQuestion();
+    vi.setSystemTime(state.readingEndsAt!);
+    state = applyCommand(state, { type: 'openBuzz', actorId: 'host', actionId: 'open-correct' });
+    state = buzz(state, 'alice', 'buzz-correct', Date.now()).state;
+    const verdictAt = Date.now();
+    state = applyCommand(state, { type: 'verdict', actorId: 'host', actionId: 'verdict-correct', correct: true });
+    expect(state.phase).toBe('answerReveal');
+    expect(state.revealEndsAt).toBe(verdictAt + 10_000);
+    expect(nextGameDeadline(state)).toBe(verdictAt + 10_000);
+    expect(advanceByTime(state, verdictAt + 9_999)).toBe(state);
+    expect(advanceByTime(state, verdictAt + 10_000).phase).toBe('board');
+
+    // Отсутствие ответа (таймер сигнала истёк) с пользовательским значением 5 секунд
+    let custom = normalQuestion({ ...defaultRoomSettings, revealSeconds: 5 });
+    vi.setSystemTime(custom.readingEndsAt!);
+    custom = applyCommand(custom, { type: 'openBuzz', actorId: 'host', actionId: 'open-timeout' });
+    vi.setSystemTime(custom.buzzEndsAt!);
+    const revealAt = Date.now();
+    custom = advanceByTime(custom, revealAt);
+    expect(custom.phase).toBe('answerReveal');
+    expect(custom.revealEndsAt).toBe(revealAt + 5_000);
+    expect(advanceByTime(custom, revealAt + 4_999)).toBe(custom);
+    expect(advanceByTime(custom, revealAt + 5_000).phase).toBe('board');
+  });
+
+  it('сохраняет оставшееся время обратного отсчёта при паузе и возобновлении', () => {
+    let state = normalQuestion();
+    vi.setSystemTime(state.readingEndsAt!);
+    state = applyCommand(state, { type: 'openBuzz', actorId: 'host', actionId: 'open-pause' });
+    state = applyCommand(state, { type: 'reveal', actorId: 'host', actionId: 'reveal-pause' });
+    const startReveal = Date.now();
+    expect(state.revealEndsAt).toBe(startReveal + 10_000);
+
+    vi.setSystemTime(startReveal + 3_000);
+    state = applyCommand(state, { type: 'pause', actorId: 'host', actionId: 'pause-reveal' });
+    expect(state.phase).toBe('paused');
+    expect(state.pausedTiming?.revealRemaining).toBe(7_000);
+
+    vi.setSystemTime(startReveal + 20_000);
+    state = applyCommand(state, { type: 'resume', actorId: 'host', actionId: 'resume-reveal' });
+    expect(state.phase).toBe('answerReveal');
+    expect(state.revealEndsAt).toBe(Date.now() + 7_000);
   });
 });

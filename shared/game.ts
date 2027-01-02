@@ -116,6 +116,7 @@ export interface GameState {
     readingRemaining: number | null;
     buzzRemaining: number | null;
     answerRemaining: number | null;
+    revealRemaining?: number | null;
     blitzRemaining: number | null;
   } | null;
   answerCounts?: { blitz: number; final: number };
@@ -277,8 +278,12 @@ function openQuestionTimers(settings: RoomSettings, timerSeconds?: number): Ques
   };
 }
 
+export function revealDuration(settings: RoomSettings): number {
+  return (settings.revealSeconds ?? 10) * 1000;
+}
+
 function revealTimer(state: GameState): number | null {
-  return state.settings.manualAdvance ? null : Date.now() + 4_500;
+  return state.settings.manualAdvance ? null : Date.now() + revealDuration(state.settings);
 }
 
 function answerTimer(state: GameState): number | null {
@@ -800,6 +805,7 @@ export function applyCommand(state: GameState, command: GameCommand): GameState 
         readingRemaining: state.readingEndsAt ? Math.max(0, state.readingEndsAt - now) : null,
         buzzRemaining: state.buzzEndsAt ? Math.max(0, state.buzzEndsAt - now) : null,
         answerRemaining: state.answerEndsAt ? Math.max(0, state.answerEndsAt - now) : null,
+        revealRemaining: state.revealEndsAt ? Math.max(0, state.revealEndsAt - now) : null,
         blitzRemaining: state.blitz && state.phase === 'blitz'
           ? Math.max(0, state.blitz.startedAt + 15_000 - now) : null,
       },
@@ -815,6 +821,7 @@ export function applyCommand(state: GameState, command: GameCommand): GameState 
       readingEndsAt: state.pausedTiming?.readingRemaining != null ? now + state.pausedTiming.readingRemaining : state.readingEndsAt,
       buzzEndsAt: state.pausedTiming?.buzzRemaining != null ? now + state.pausedTiming.buzzRemaining : state.buzzEndsAt,
       answerEndsAt: state.pausedTiming?.answerRemaining != null ? now + state.pausedTiming.answerRemaining : state.answerEndsAt,
+      revealEndsAt: state.pausedTiming?.revealRemaining != null ? now + state.pausedTiming.revealRemaining : state.revealEndsAt,
       buzzStartedAt: state.pausedTiming?.buzzRemaining != null && state.buzzStartedAt
         ? now - ((currentQuestion(state)?.timerSeconds ?? state.settings.buzzSeconds) * 1000 - state.pausedTiming.buzzRemaining) : state.buzzStartedAt,
       blitz: state.pausedFrom === 'blitz' && state.blitz && state.pausedTiming?.blitzRemaining != null

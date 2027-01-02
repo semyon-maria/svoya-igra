@@ -20,6 +20,7 @@ export const roomSettingsSchema = z.object({
   oralGame: z.boolean(),
   allowPlayerSelection: z.boolean(),
   manualAdvance: z.boolean(),
+  revealSeconds: z.number().int().min(1).max(60).default(10),
   playAllFinal: z.boolean(),
   readingSpeed: z.number().int().min(5).max(60),
   buzzSeconds: z.number().int().min(5).max(30),
