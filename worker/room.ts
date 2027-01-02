@@ -848,6 +848,7 @@ export class GameRoom extends DurableObject {
       case 'pause': return { ...base, type: 'pause' };
       case 'resume': return { ...base, type: 'resume' };
       case 'skip': return { ...base, type: 'skip' };
+      case 'skipRound': return { ...base, type: 'skipRound' };
       case 'setAvatar': return typeof payload.avatar === 'string' && isValidAvatar(payload.avatar) ? { ...base, type: 'setAvatar', avatar: payload.avatar } : null;
       case 'adjustScore': return typeof payload.playerId === 'string' && typeof payload.delta === 'number' && Number.isInteger(payload.delta)
         ? { ...base, type: 'adjustScore', playerId: payload.playerId, delta: payload.delta } : null;

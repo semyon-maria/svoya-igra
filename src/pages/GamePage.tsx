@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowRight, BookOpen, Cat, Check, Copy, Crown, Flame, Gavel, ListBullets, Pause, Play, Question, Radio, RotateCcw, Send, ShieldCheck, Sparkles, Swords, Target, Trophy, UsersRound, Vault, X } from '../icons';
+import { ArrowRight, BookOpen, Cat, Check, Copy, Crown, Flame, Gavel, ListBullets, Pause, Play, Question, Radio, RotateCcw, Send, ShieldCheck, SkipForward, Sparkles, Swords, Target, Trophy, UsersRound, Vault, Warning, X } from '../icons';
 import { Link } from 'react-router';
 import type { GameState } from '../../shared/game';
 import type { Question as PackQuestion } from '../../shared/types';
@@ -86,6 +86,7 @@ export function GamePage({ state, playerId, code, status, clockOffset = 0, buzzS
   const [now, setNow] = useState(() => Date.now() + clockOffset);
   const [showHelp, setShowHelp] = useState(false);
   const [showThemes, setShowThemes] = useState(false);
+  const [skipRoundStep, setSkipRoundStep] = useState<0 | 1 | 2>(0);
   const [copied, setCopied] = useState(false);
   const [confirmFinishKey, setConfirmFinishKey] = useState<string | null>(null);
   const [groupScoreDraft, setGroupScoreDraft] = useState<{ questionId: string | null; deltas: Record<string, string> }>({ questionId: null, deltas: {} });
@@ -132,8 +133,8 @@ export function GamePage({ state, playerId, code, status, clockOffset = 0, buzzS
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      if (event.key === 'Escape') { setShowHelp(false); setShowThemes(false); return; }
-      if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || showHelp || showThemes) return;
+      if (event.key === 'Escape') { setShowHelp(false); setShowThemes(false); setSkipRoundStep(0); return; }
+      if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || showHelp || showThemes || skipRoundStep > 0) return;
       const tag = target?.tagName ?? '';
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) || target?.isContentEditable) return;
       if (tag === 'BUTTON' && (event.code === 'Space' || event.key === 'Enter')) return;
@@ -148,7 +149,7 @@ export function GamePage({ state, playerId, code, status, clockOffset = 0, buzzS
     };
     window.addEventListener('keydown', listener);
     return () => window.removeEventListener('keydown', listener);
-  }, [awaitingChoice, canBuzz, isHost, phase, send, sendBuzz, showHelp, showThemes, status]);
+  }, [awaitingChoice, canBuzz, isHost, phase, send, sendBuzz, showHelp, showThemes, skipRoundStep, status]);
 
   useEffect(() => {
     if (!isHost || status !== 'online') return;
@@ -225,8 +226,23 @@ export function GamePage({ state, playerId, code, status, clockOffset = 0, buzzS
     if (send('scoreAll', { deltas })) closeGroupDialog();
   };
 
+  const currentRound = state.pack.rounds[state.currentRoundIndex];
+  const currentRoundLabel = phase === 'blitz' ? 'Блиц-раунд' : currentRound?.title ?? 'Текущий раунд';
+  const nextRoundLabel = (() => {
+    if (phase === 'blitz') {
+      const finalRound = state.pack.rounds.find((round) => round.kind === 'final');
+      return finalRound ? `«${finalRound.title}»` : 'итогам игры';
+    }
+    if (phase === 'final' || currentRound?.kind === 'final') return 'итогам игры';
+    const nextStandard = state.pack.rounds.find((round, index) => index > state.currentRoundIndex && round.kind === 'standard');
+    if (nextStandard) return `«${nextStandard.title}»`;
+    if (state.features.blitz && state.blitz && state.blitz.index === 0 && state.blitz.startedAt === 0) return 'блиц-раунду';
+    const finalRound = state.pack.rounds.find((round) => round.kind === 'final');
+    return finalRound ? `«${finalRound.title}»` : 'итогам игры';
+  })();
+
   return <div className="game-shell">
-    <header className="topbar game-topbar"><Brand compact /><div className="game-round-label"><span>{state.pack.title}</span><b>{phase === 'blitz' ? 'Блиц-раунд' : state.pack.rounds[state.currentRoundIndex]?.title}</b></div><div className="topbar-actions"><InterfaceThemeToggle compact /><button className="room-code-button" onClick={copyRoomCode} aria-label="Скопировать код комнаты"><span>{code}</span><Copy />{copied && <small>Скопировано</small>}</button>{isHost && <span className="host-role-chip"><Crown /> Ведущий</span>}{state.features.jackpot && <span className="jackpot-chip"><Vault /> {state.jackpot}</span>}<ConnectionBadge status={status} /><button className="icon-control" onClick={() => setShowThemes(true)} aria-label="Показать все темы пакета" title="Показать все темы пакета"><BookOpen /></button><button className="icon-control" onClick={() => setShowHelp(true)} aria-label="Управление и правила"><Question /></button>{isHost && <button className="icon-control" onClick={() => send('pause')} aria-label="Пауза"><Pause /></button>}</div></header>
+    <header className="topbar game-topbar"><Brand compact /><div className="game-round-label"><span>{state.pack.title}</span><b>{phase === 'blitz' ? 'Блиц-раунд' : state.pack.rounds[state.currentRoundIndex]?.title}</b></div><div className="topbar-actions"><InterfaceThemeToggle compact /><button className="room-code-button" onClick={copyRoomCode} aria-label="Скопировать код комнаты"><span>{code}</span><Copy />{copied && <small>Скопировано</small>}</button>{isHost && <span className="host-role-chip"><Crown /> Ведущий</span>}{state.features.jackpot && <span className="jackpot-chip"><Vault /> {state.jackpot}</span>}<ConnectionBadge status={status} /><button className="icon-control" onClick={() => setShowThemes(true)} aria-label="Показать все темы пакета" title="Показать все темы пакета"><BookOpen /></button><button className="icon-control" onClick={() => setShowHelp(true)} aria-label="Управление и правила"><Question /></button>{isHost && phase !== 'paused' && <button className="icon-control skip-round-trigger" onClick={() => setSkipRoundStep(1)} aria-label="Пропустить раунд" title="Пропустить раунд"><SkipForward /></button>}{isHost && <button className="icon-control" onClick={() => send('pause')} aria-label="Пауза"><Pause /></button>}</div></header>
     <Scoreboard state={state} playerId={playerId} onAdjust={(id, delta) => send('adjustScore', { playerId: id, delta })} />
     {phase !== 'paused' && <SoundPrankPanel state={state} clockOffset={clockOffset} canSetCost={state.hostId === playerId} onSetCost={(cost) => send('setPrankCost', { cost })} onPlay={(sound) => send('soundPrank', { sound })} />}
     <main className="game-main">
@@ -336,6 +352,28 @@ export function GamePage({ state, playerId, code, status, clockOffset = 0, buzzS
           </div>
           <div className="help-prank-note"><Sparkles /><p><b>Звуковой розыгрыш</b>Мемные звуки слышат все. Общая цена задаётся ведущим (по умолчанию 50 очков) и делится между всеми игроками. Перезарядка каждой кнопки — 300 секунд.</p></div>
           <button className="primary-button" onClick={() => setShowHelp(false)}>Понятно, к игре <ArrowRight /></button>
+        </section>
+      </div>
+    )}
+    {isHost && skipRoundStep > 0 && (
+      <div className="game-help-backdrop" onClick={() => setSkipRoundStep(0)}>
+        <section className="skip-round-dialog" role="dialog" aria-modal="true" aria-labelledby="skip-round-title" onClick={(event) => event.stopPropagation()}>
+          <button className="help-close icon-control" autoFocus onClick={() => setSkipRoundStep(0)} aria-label="Закрыть предупреждение"><X /></button>
+          <span className="eyebrow skip-round-eyebrow"><Warning /> {skipRoundStep === 1 ? 'ПРЕДУПРЕЖДЕНИЕ' : 'ПОВТОРНОЕ ПОДТВЕРЖДЕНИЕ'}</span>
+          <h2 id="skip-round-title">{skipRoundStep === 1 ? 'Пропустить текущий раунд?' : 'Точно пропустить раунд?'}</h2>
+          {skipRoundStep === 1 ? (
+            <p>Все оставшиеся вопросы раунда <strong>«{currentRoundLabel}»</strong> будут пропущены без начисления очков. Игра сразу перейдёт к {nextRoundLabel}. Это действие нельзя отменить.</p>
+          ) : (
+            <p>Подтвердите ещё раз: раунд <strong>«{currentRoundLabel}»</strong> завершится немедленно, и игра перейдёт к {nextRoundLabel}.</p>
+          )}
+          <div className="skip-round-actions">
+            <button type="button" className="secondary-button" onClick={() => setSkipRoundStep(0)}>Отмена</button>
+            {skipRoundStep === 1 ? (
+              <button type="button" className="danger-button" onClick={() => setSkipRoundStep(2)}><Warning /> Да, продолжить</button>
+            ) : (
+              <button type="button" className="danger-button" onClick={() => { send('skipRound'); setSkipRoundStep(0); }}><SkipForward /> Подтвердить пропуск</button>
+            )}
+          </div>
         </section>
       </div>
     )}

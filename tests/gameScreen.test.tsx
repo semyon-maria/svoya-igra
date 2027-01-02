@@ -344,3 +344,24 @@ it('показывает каунтдаун возврата к табло по�
   expect(send).toHaveBeenCalledWith('next');
   vi.useRealTimers();
 });
+
+it('показывает кнопку пропуска раунда только ведущему и требует двойного подтверждения', () => {
+  const send = vi.fn();
+  const state = started();
+  const { unmount } = renderGame(state, 'friend', send);
+  expect(screen.queryByRole('button', { name: 'Пропустить раунд' })).not.toBeInTheDocument();
+  unmount();
+
+  renderGame(state, 'host', send);
+  fireEvent.click(screen.getByRole('button', { name: 'Пропустить раунд' }));
+  expect(screen.getByRole('dialog')).toHaveTextContent('Пропустить текущий раунд?');
+  expect(send).not.toHaveBeenCalledWith('skipRound');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Да, продолжить' }));
+  expect(screen.getByRole('dialog')).toHaveTextContent('Точно пропустить раунд?');
+  expect(send).not.toHaveBeenCalledWith('skipRound');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Подтвердить пропуск' }));
+  expect(send).toHaveBeenCalledWith('skipRound');
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+});

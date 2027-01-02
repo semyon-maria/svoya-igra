@@ -540,6 +540,30 @@ function moveToFinalOrResults(state: GameState, actionId: string): GameState {
   return changed(state, actionId, { phase: 'results', currentQuestionId: null, lastVerdict: null, ...clearQuestionTimers() });
 }
 
+function advanceToNextRound(state: GameState, actionId: string): GameState {
+  const nextStandard = state.pack.rounds.findIndex((item, index) => index > state.currentRoundIndex && item.kind === 'standard');
+  if (nextStandard >= 0) {
+    return changed(state, actionId, {
+      phase: 'board',
+      currentRoundIndex: nextStandard,
+      currentQuestionId: null,
+      buzz: null,
+      excludedPlayerIds: [],
+      forcedPlayerId: null,
+      stakes: {},
+      duel: null,
+      appeals: [],
+      lastVerdict: null,
+      roundIntroEndsAt: null,
+      ...clearQuestionTimers(),
+    });
+  }
+  if (state.features.blitz && state.blitz && state.blitz.index === 0 && state.blitz.startedAt === 0) {
+    return startBlitz(state, actionId);
+  }
+  return moveToFinalOrResults(state, actionId);
+}
+
 function advanceAfterReveal(state: GameState, actionId: string): GameState {
   const round = state.pack.rounds[state.currentRoundIndex];
   if (!round) return state;
@@ -550,14 +574,7 @@ function advanceAfterReveal(state: GameState, actionId: string): GameState {
       appeals: [], lastVerdict: null, ...clearQuestionTimers(),
     });
   }
-  const nextStandard = state.pack.rounds.findIndex((item, index) => index > state.currentRoundIndex && item.kind === 'standard');
-  if (nextStandard >= 0) {
-    return changed(state, actionId, { phase: 'board', currentRoundIndex: nextStandard, currentQuestionId: null, excludedPlayerIds: [], stakes: {}, appeals: [], lastVerdict: null, ...clearQuestionTimers() });
-  }
-  if (state.features.blitz && state.blitz && state.blitz.index === 0 && state.blitz.startedAt === 0) {
-    return startBlitz(state, actionId);
-  }
-  return moveToFinalOrResults(state, actionId);
+  return advanceToNextRound(state, actionId);
 }
 
 function scoreCurrentBlitz(state: GameState): Pick<GameState, 'players' | 'blitz'> {
@@ -794,6 +811,35 @@ export function applyCommand(state: GameState, command: GameCommand): GameState 
   if (command.type === 'reveal' || command.type === 'skip') {
     if (!isHost) return state;
     return reveal(state, command.actionId);
+  }
+  if (command.type === 'skipRound') {
+    if (!isHost || ['lobby', 'paused', 'results', 'roundIntro'].includes(state.phase)) return state;
+    const currentRound = state.pack.rounds[state.currentRoundIndex];
+    const log = [...state.log, `Ведущий пропустил раунд: ${state.phase === 'blitz' ? 'Блиц-раунд' : currentRound?.title ?? ''}`];
+    if (state.phase === 'blitz') {
+      const next = moveToFinalOrResults(state, command.actionId);
+      return { ...next, log };
+    }
+    if (state.phase === 'final' || currentRound?.kind === 'final') {
+      return changed(state, command.actionId, {
+        phase: 'results',
+        currentQuestionId: null,
+        buzz: null,
+        excludedPlayerIds: [],
+        forcedPlayerId: null,
+        finalAnswers: {},
+        oralFinalVerdicts: {},
+        stakes: {},
+        duel: null,
+        appeals: [],
+        lastVerdict: null,
+        roundIntroEndsAt: null,
+        ...clearQuestionTimers(),
+        log,
+      });
+    }
+    const next = advanceToNextRound(state, command.actionId);
+    return { ...next, log };
   }
   if (command.type === 'pause') {
     if (!isHost || state.phase === 'paused' || state.phase === 'lobby' || state.phase === 'roundIntro' || state.phase === 'results') return state;

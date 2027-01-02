@@ -228,4 +228,23 @@ describe('Дополнительная проверка состояния', () 
     const lobby: GameState = makeLobby();
     expect(lobby.phase).toBe('lobby');
   });
+
+  it('разрешает пропуск раунда только ведущему и корректно переводит к следующему этапу', () => {
+    let state = startedLobby();
+    expect(applyCommand(state, { type: 'skipRound', actorId: 'p1', actionId: 'skip-player' })).toBe(state);
+
+    state = applyCommand(state, { type: 'skipRound', actorId: 'host', actionId: 'skip-r1' });
+    expect(state.phase).toBe('board');
+    expect(state.currentRoundIndex).toBe(1);
+
+    const finalIndex = state.pack.rounds.findIndex((round) => round.kind === 'final');
+    while (state.currentRoundIndex < finalIndex) {
+      state = applyCommand(state, { type: 'skipRound', actorId: 'host', actionId: `skip-std-${state.currentRoundIndex}` });
+    }
+    expect(state.phase).toBe('board');
+    expect(state.pack.rounds[state.currentRoundIndex]?.kind).toBe('final');
+
+    state = applyCommand(state, { type: 'skipRound', actorId: 'host', actionId: 'skip-final' });
+    expect(state.phase).toBe('results');
+  });
 });

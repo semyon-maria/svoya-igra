@@ -4,7 +4,7 @@ import type { GameState } from './game';
 import { defaultRoomSettings, type FeatureSettings, type RoomSettings } from './types';
 
 const commandTypes = [
-  'start', 'select', 'openBuzz', 'buzz', 'verdict', 'submitAnswer', 'finalVerdict', 'reveal', 'next', 'pause', 'resume', 'skip',
+  'start', 'select', 'openBuzz', 'buzz', 'verdict', 'submitAnswer', 'finalVerdict', 'reveal', 'next', 'pause', 'resume', 'skip', 'skipRound',
   'adjustScore', 'scoreAll', 'undoVerdict', 'duel', 'placeStake', 'passCat', 'submitWritten', 'features', 'settings', 'resolveBuzz', 'appeal', 'soundPrank', 'setPrankCost', 'setAvatar', 'addBot', 'removeBot', 'bot', 'ping',
 ] as const;
 

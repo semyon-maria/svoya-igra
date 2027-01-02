@@ -16,6 +16,7 @@ export type GameCommand =
   | (CommandBase & { type: 'pause' })
   | (CommandBase & { type: 'resume' })
   | (CommandBase & { type: 'skip' })
+  | (CommandBase & { type: 'skipRound' })
   | (CommandBase & { type: 'adjustScore'; playerId: string; delta: number })
   | (CommandBase & { type: 'setAvatar'; avatar: string })
   | (CommandBase & { type: 'scoreAll'; deltas: Record<string, number> })
